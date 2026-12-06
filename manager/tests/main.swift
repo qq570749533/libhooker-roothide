@@ -204,6 +204,7 @@ do {
         try expect(LHPaths.normalizeRootFSPath("/usr/sbin/exampled") == "/usr/sbin/exampled", "bootstrap API logical result unchanged")
         try expect(LHPaths.normalizeRootFSPath("/rootfs-other/test") == "/rootfs-other/test", "prefix boundary respected")
         try expect(LHPaths.normalizeRootFSPath("/rootfs") == "/", "root normalized")
+        try expect(LHPaths.normalizeRootFSPath("/private/var/containers/Bundle/x") == "/private/var/containers/Bundle/x", "private prefix kept to match engine")
         var configs = LHProcessConfiguration.setting(["enableTweaks": false], in: [:], bundle: "", path: "/rootfs/usr/sbin/exampled")
         let paths = configs["paths"] as! [String: Any]
         try expect(paths["/usr/sbin/exampled"] != nil && paths["/rootfs/usr/sbin/exampled"] == nil, "only logical key persisted")

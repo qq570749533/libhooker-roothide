@@ -71,8 +71,10 @@ class RootTableViewController: BaseTableViewController {
             self.refreshing = false
             self.lastCompletedRefresh = Date().timeIntervalSince1970
             if self.refreshPending {
+                // A request that arrived mid-refresh must actually run; with force: false the
+                // two-second throttle would return at once and leave the spinner and table stale.
                 self.refreshPending = false
-                self.refreshContent(force: false)
+                self.refreshContent(force: true)
                 return
             }
             self.refreshControl?.endRefreshing()

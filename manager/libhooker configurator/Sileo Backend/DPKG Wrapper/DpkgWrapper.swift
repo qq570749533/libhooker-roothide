@@ -62,7 +62,7 @@ class DpkgWrapper {
     private static let statusinfos: [String: pkgstatus] = ["not-installed": .notinstalled,
                                                     "config-files": .configfiles,
                                                     "half-installed": .halfinstalled,
-                                                    "unpackad": .unpacked,
+                                                    "unpacked": .unpacked,
                                                     "half-configured": .halfconfigured,
                                                     "triggers-awaited": .triggersawaited,
                                                     "triggers-pending": .triggerspending,

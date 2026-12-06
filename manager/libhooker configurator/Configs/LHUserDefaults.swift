@@ -44,7 +44,9 @@ enum LHPaths {
     }
 
     static func normalizeRootFSPath(_ path: String) -> String {
-        let normalized = (path as NSString).standardizingPath
+        // Only fold "." and ".."; NSString.standardizingPath would also drop /private,
+        // which the engine never does with _NSGetExecutablePath, so path records would miss.
+        let normalized = URL(fileURLWithPath: path).standardized.path
         // RootHide rootfs() represents paths outside the bootstrap under /rootfs.
         if normalized == "/rootfs" { return "/" }
         if normalized.hasPrefix("/rootfs/") {
