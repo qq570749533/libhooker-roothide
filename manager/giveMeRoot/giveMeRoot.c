@@ -6,6 +6,25 @@
 #include <sys/stat.h>
 #include <stdbool.h>
 #include <fcntl.h>
+#include <errno.h>
+
+static int touch_flag(const char *path){
+    int fd = open(path, O_WRONLY | O_CREAT | O_CLOEXEC, 0644);
+    if (fd < 0){
+        fprintf(stderr, "open %s: %s\n", path, strerror(errno));
+        return EX_IOERR;
+    }
+    close(fd);
+    return 0;
+}
+
+static int remove_flag(const char *path){
+    if (unlink(path) != 0 && errno != ENOENT){
+        fprintf(stderr, "unlink %s: %s\n", path, strerror(errno));
+        return EX_IOERR;
+    }
+    return 0;
+}
 
 #define PROC_PIDPATHINFO_MAXSIZE  (1024)
 int proc_pidpath(pid_t pid, void *buffer, uint32_t buffersize);
@@ -42,10 +61,7 @@ int main(int argc, char *argv[]){
         return EX_NOPERM;
     }
     
-    setuid(0);
-    setgid(0);
-    
-    if (getuid() != 0){
+    if (setgid(0) != 0 || setuid(0) != 0 || getuid() != 0 || getgid() != 0){
         fprintf(stderr, "Area denied\n");
         return EX_NOPERM;
     }
@@ -60,30 +76,29 @@ int main(int argc, char *argv[]){
         return 0;
     }
     if (strcmp(argv[1], "enableTweaks") == 0){
-        unlink("/.disable_tweakinject");
-        return 0;
+        return remove_flag("/.disable_tweakinject");
     }
     if (strcmp(argv[1], "disableTweaks") == 0){
-        int fd = open("/.disable_tweakinject", O_CREAT);
-        close(fd);
-        return 0;
+        return touch_flag("/.disable_tweakinject");
     }
     if (strcmp(argv[1], "disableOldABI") == 0){
-        int fd = open("/.libhooker_disableOldABI", O_CREAT);
-        close(fd);
-        return 0;
+        return touch_flag("/.libhooker_disableOldABI");
     }
     if (strcmp(argv[1], "enableOldABI") == 0){
-        unlink("/.libhooker_disableOldABI");
-        return 0;
+        return remove_flag("/.libhooker_disableOldABI");
     }
     if (strcmp(argv[1], "ldRestart") == 0){
         char *args[2] = {"ldrestart", NULL};
         execv("/usr/bin/ldrestart", args);
-        return 0;
+        fprintf(stderr, "execv ldrestart: %s\n", strerror(errno));
+        return EX_UNAVAILABLE;
     }
     if (strcmp(argv[1], "userspaceReboot") == 0){
-        reboot3(RB_USERSPACE);
+        int rc = reboot3(RB_USERSPACE);
+        if (rc != 0){
+            fprintf(stderr, "reboot3: %d\n", rc);
+            return EX_OSERR;
+        }
         return 0;
     }
     
