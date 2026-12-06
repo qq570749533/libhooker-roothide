@@ -115,7 +115,7 @@ for path in [APP / "Info.plist", ROOT / "Entitlements.plist", ROOT / "Entitlemen
 
 build = read(ROOT / "scripts/build-roothide.sh")
 for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "Architecture: iphoneos-arm64e",
-                 "roothide, org.coolstar.libhooker (>= 1.6.9-23+roothide)", "-lroothide",
+                 "roothide, org.coolstar.libhooker (>= 1.6.9-23)", "-lroothide",
                  "LHC_ROOTHIDE", "IsTweakManager", "--root-owner-group",
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"']:
     assert contract in build, f"Missing build contract: {contract}"

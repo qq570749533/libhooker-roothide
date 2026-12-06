@@ -68,7 +68,7 @@ Priority: optional
 Section: Tweaks
 Maintainer: RootHide addon maintainers
 Author: CoolStar
-Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-23+roothide)
+Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-23)
 Description: Optional process and tweak configuration for libhooker on RootHide Procursus.
  This product includes software developed by CoolStar.
  Licensed for the Procursus bootstrap only.

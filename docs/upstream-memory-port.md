@@ -6,7 +6,7 @@
 - 原提交：[w2599/libhooker-roothide 25a8f01b](https://github.com/w2599/libhooker-roothide/commit/25a8f01b7627990c5b752fc669e1c16b5460d353)，新增 Dopamine 2 缺失服务导出时的本地内存后端。
 - 仅将核心源码、构建清单和配套测试移入工作树。未合并上游分支、未创建提交、未推送，也未安装到设备。
 - 跳过 `bfdd33366850e106daeb2b7ea802570cd8b19335` 的发布流程：原打包脚本、源图标/depiction 和忽略规则保持本地版本。
-- 包元数据与 `LHVersion()` 同步为 `1.6.9-23+roothide.2`；保留 SDK `17.3.1`、部署目标 `15.0`、双架构和 `< 18.0` 的固件范围。
+- 包元数据与 `LHVersion()` 同步为 `1.6.9-23.2`；保留 SDK `17.3.1`、部署目标 `15.0`、双架构和 `< 18.0` 的固件范围。
 
 ## 生产行为
 
@@ -50,7 +50,7 @@ export PYTHONPATH="$PWD/worker/host-test-deps${PYTHONPATH:+:$PYTHONPATH}"
 bash scripts/test-host.sh
 python3 tests/test-ios15-packaging.py
 make package
-python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-23+roothide.2_iphoneos-arm64e.deb
+python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-23.2_iphoneos-arm64e.deb
 bash scripts/build-device-rollback.sh
 bash scripts/build-device-compat.sh
 ```

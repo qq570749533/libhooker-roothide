@@ -16,7 +16,7 @@ make do
 
 ## 可选进程管理器
 
-`manager/` 是基于 CoolStar libhooker Configurator 适配的独立附加包，支持按应用、SpringBoard 和后台进程启停插件，以及每进程插件允许/禁止列表。需要配置协议已接入的引擎 `1.6.9-23+roothide` 或更新版本；原先已验证正常的22版不读取这些设置。
+`manager/` 是基于 CoolStar libhooker Configurator 适配的独立附加包，支持按应用、SpringBoard 和后台进程启停插件，以及每进程插件允许/禁止列表。需要配置协议已接入的引擎 `1.6.9-23` 或更新版本；原先已验证正常的22版不读取这些设置。
 
 ```sh
 bash manager/tests/run.sh

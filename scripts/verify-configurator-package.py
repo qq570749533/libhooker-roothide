@@ -20,7 +20,7 @@ metadata=subprocess.check_output([dpkg,'-f',str(package)],text=True)
 fields=dict(line.split(': ',1) for line in metadata.splitlines() if ': ' in line and not line.startswith(' '))
 assert fields['Package']=='org.coolstar.libhooker-configurator'
 assert fields['Architecture']=='iphoneos-arm64e'
-assert 'org.coolstar.libhooker (>= 1.6.9-23+roothide)' in fields['Depends']
+assert 'org.coolstar.libhooker (>= 1.6.9-23)' in fields['Depends']
 assert 'roothide' in fields['Depends'].split(', ')
 assert 'firmware (>= 15.0)' in fields['Depends']
 assert 'firmware (<< 18.0)' in fields['Depends']
