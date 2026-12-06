@@ -29,17 +29,6 @@ static bool entriesOrdered;
 static uint32_t *entryOrder;
 
 typedef const void *(*LHDlopenHeaderLookup)(void *);
-typedef void (*LHDyldLockAction)(void);
-struct LHDyldOpenLock { LHDyldLockAction lock, unlock; };
-
-// 旧 dyld 的 NOLOAD 增引用与 dlclose 减引用使用不同锁，补上同一递归 API 锁。
-static struct LHDyldOpenLock LHGetDyldOpenLock(void) {
-    // 这两个 SPI 只拿/放 dlopen 的递归锁，不执行 fork 或重置锁状态。
-    LHDyldLockAction lock = dlsym(RTLD_DEFAULT, "_dyld_dlopen_atfork_prepare");
-    LHDyldLockAction unlock = dlsym(RTLD_DEFAULT, "_dyld_dlopen_atfork_parent");
-    if (!lock || !unlock) return (struct LHDyldOpenLock){0};
-    return (struct LHDyldOpenLock){lock, unlock};
-}
 
 // 从已验证的映射读取条目，兼容未对齐的两种磁盘布局。
 static struct dyld_cache_local_symbols_entry_64 LHCacheEntry(uint32_t index) {
@@ -202,17 +191,45 @@ static void LHSearchCache(const void *image, uintptr_t slide, const char **names
         (const char *)localSymbols + localInfo.stringsOffset, localInfo.stringsSize, names, results, count);
 }
 
+// 取镜像头：优先 dyld SPI，旧系统退化到公开镜像列表，不解码未知句柄位。
+static const void *LHHeaderForHandle(void *handle, const char *path) {
+    LHDlopenHeaderLookup getHeader = dlsym(RTLD_DEFAULT, "_dyld_get_dlopen_image_header");
+    if (getHeader) {
+        const void *header = getHeader(handle);
+        if (header) return header;
+    }
+    // iOS 15 没有该 SPI。共享缓存中的镜像不一定有独立磁盘文件，
+    // 必须先按 dyld 的完整镜像路径匹配，不能把 realpath 失败当成未加载。
+    if (!path) return NULL;
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (!name || strcmp(name, path)) continue;
+        const void *header = _dyld_get_image_header(i);
+        return LHImageSlide(header) == UINTPTR_MAX ? NULL : header;
+    }
+    // 仍保留磁盘符号链接/别名路径的规范化匹配。
+    char requested[PATH_MAX];
+    if (!realpath(path, requested)) return NULL;
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        char candidate[PATH_MAX];
+        if (!name || !realpath(name, candidate) || strcmp(candidate, requested)) continue;
+        const void *header = _dyld_get_image_header(i);
+        return LHImageSlide(header) == UINTPTR_MAX ? NULL : header;
+    }
+    return NULL;
+}
+
 // 取得拥有引用的句柄后读取镜像；FIRST 排除没有显式重导出的普通依赖。
 static struct libhooker_image *LHOpenImageWithFlags(const char *path, int flags) {
     if (!path) return NULL;
-    struct LHDyldOpenLock openLock = {0};
-    if (flags & RTLD_NOLOAD) openLock = LHGetDyldOpenLock();
-    if (openLock.lock) openLock.lock();
+    // Fork preparation SPIs are not general-purpose locks: some dyld versions
+    // set stillForking and reject dlopen (including NOLOAD) until the parent hook.
+    // Keep normal dyld handle ownership without invoking any fork lifecycle hook.
     void *handle = dlopen(path, RTLD_LAZY | RTLD_LOCAL | RTLD_FIRST | flags);
-    if (openLock.lock) openLock.unlock();
     if (!handle) return NULL;
-    LHDlopenHeaderLookup getHeader = dlsym(RTLD_DEFAULT, "_dyld_get_dlopen_image_header");
-    const void *header = getHeader ? getHeader(handle) : NULL;
+    const void *header = LHHeaderForHandle(handle, path);
     uintptr_t slide = LHImageSlide(header);
     if (slide == UINTPTR_MAX) { dlclose(handle); return NULL; }
     struct libhooker_image *image = malloc(sizeof(*image));

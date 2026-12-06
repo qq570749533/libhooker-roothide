@@ -31,3 +31,6 @@ for width in narrow wide; do
     worker/host-tests/symbol-cache "$width" shuffled
 done
 worker/host-tests/symbol-cache wide shuffled --no-index-memory
+xcrun clang "${common[@]}" tests/image-lookup.c libhooker/dyld/macho-symbols.c \
+    -o worker/host-tests/image-lookup
+worker/host-tests/image-lookup
