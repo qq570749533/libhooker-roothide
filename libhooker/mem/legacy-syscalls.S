@@ -39,6 +39,18 @@ _LHLegacyWriterStart:
     mov w4, w13
     mov x16, #-14
     svc #0x80
+    cbz w0, 3f
+    // 一次瞬时恢复失败也须在独立执行页内重试，不能先返回仍为 NX 的调用页。
+    // 保留首次失败码，让上层继续按提交失败处理并回滚；持续失败仍由设备验收覆盖。
+    mov w14, w0
+    mov x0, x9
+    mov x1, x10
+    mov x2, x12
+    mov w3, #0
+    mov w4, w13
+    mov x16, #-14
+    svc #0x80
+    mov w0, w14
 3:
     ret
 _LHLegacyWriterEnd:

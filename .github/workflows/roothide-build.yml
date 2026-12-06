@@ -6,6 +6,8 @@ on:
     branches:
       - fix/ios15-roothide-20261031
       - fix/ios1541-startup
+      - feature/configurator-roothide
+      - sync/upstream-1.6.9-25
     paths:
       - '.github/workflows/**'
       - 'Makefile'
@@ -20,6 +22,7 @@ on:
       - 'compat/**'
       - 'scripts/**'
       - 'tests/**'
+      - 'manager/**'
 
 permissions:
   contents: read
@@ -49,12 +52,20 @@ jobs:
       - name: Host runtime regression
         run: |
           set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --target worker/host-test-deps unicorn==2.1.2
+          export PYTHONPATH="$PWD/worker/host-test-deps${PYTHONPATH:+:$PYTHONPATH}"
+          python3 -c 'import unicorn; assert unicorn.__version__ == "2.1.2"'
           bash scripts/test-host.sh 2>&1 | tee host-tests.log
 
       - name: Reproduce shipped22 fork-state failure
         run: |
           set -euo pipefail
           bash scripts/test-shipped22-fork-regression.sh 2>&1 | tee fork-regression.log
+
+      - name: Configurator preference regression
+        run: |
+          set -euo pipefail
+          bash manager/tests/run.sh 2>&1 | tee manager-tests.log
 
       - name: Install packaging tools
         run: |
@@ -107,10 +118,20 @@ jobs:
             python3 scripts/verify-package.py "$deb"
           done
 
-      - name: Build standalone lookup diagnostic
+      - name: Build optional Configurator
+        run: |
+          set -euo pipefail
+          make -C manager -f build-roothide.mk package 2>&1 | tee manager-build.log
+          for deb in manager/packages/*.deb; do
+            python3 scripts/verify-configurator-package.py "$deb"
+          done
+
+      - name: Build standalone diagnostics
         run: |
           set -euo pipefail
           bash scripts/build-device-image-lookup.sh
+          bash scripts/build-device-rollback.sh
+          bash scripts/build-device-compat.sh
 
       - name: Upload deb and build log
         if: always()
@@ -119,9 +140,14 @@ jobs:
           name: libhooker-roothide-ios15
           path: |
             packages/*.deb
+            manager/packages/*.deb
+            manager-tests.log
+            manager-build.log
             build.log
             host-tests.log
             fork-regression.log
             worker/host-tests/shipped22-negative.log
             worker/lh-image-probe
+            worker/device-rollback/DeviceRollback-*
+            worker/device-compat/DeviceCompat-*
           if-no-files-found: warn

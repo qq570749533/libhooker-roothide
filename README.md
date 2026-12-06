@@ -14,6 +14,20 @@ make do
 
 包信息位于 `control`，安装布局与维护脚本位于 `layout/`。
 
+## 可选进程管理器
+
+`manager/` 是基于 CoolStar libhooker Configurator 适配的独立附加包，支持按应用、SpringBoard 和后台进程启停插件，以及每进程插件允许/禁止列表。需要配置协议已接入的引擎 `1.6.9-23+roothide` 或更新版本；原先已验证正常的22版不读取这些设置。
+
+```sh
+bash manager/tests/run.sh
+make -C manager -f build-roothide.mk package
+python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.4+roothide.1_iphoneos-arm64e.deb
+```
+
+附加包输出位于 `manager/packages/`，不与引擎合包。设置自动保存，在目标进程下次启动时生效；管理器不会自动触发重启，也不安装旧的提权助手。App 使用 Xcode 自带 iOS SDK 并部署到15.0，底层引擎继续使用 `build-config.mk` 固定的 Theos SDK。配置协议和验证范围见 [集成说明](docs/configurator-roothide.md)。
+
+This product includes software developed by CoolStar. 原管理器许可证完整保留于 `manager/LICENSE`，此附加包仅面向 Procursus 基础环境的 RootHide。
+
 需要使用原上游构建方式时，执行 `make clean THEOS_PACKAGE_SCHEME=`，再执行 `make package THEOS_PACKAGE_SCHEME=`。
 
 ## iOS 15 兼容候选
@@ -22,7 +36,9 @@ make do
 
 保留现代 dyld 后端、镜像引用管理和 roothide 内存后端，不因旧文件或注释而切回上游的私有句柄解码。`_dyld_get_dlopen_image_header` 自 iOS 16 才提供，缺失时先按 dyld 已加载镜像的完整路径匹配，再对磁盘别名做规范化回退；共享缓存镜像没有独立磁盘文件时，不再因 `realpath` 失败而被拒绝。`_dyld_image_*` 属长期公开 API，不解析 dlopen 句柄位。`/usr/lib/TweakLoader.dylib` 与 `/usr/lib/TweakInject.dylib` 使用相对链接指向 `libhooker/libinjector.dylib`，接入 RootHide 的固定加载入口，而不是指向 Hook 引擎。
 
-内存后端仍要求目标进程提供 `substrate_vm_protect` 和 `substrate_hook_memory`；这些接口缺失时会拒绝 Hook 提交，不用降低权限校验来掩盖缺失。dyld SPI、旧/新共享缓存符号表、实际 C / Objective-C Hook、插件加载和 SpringBoard 安全模式仍需在目标 iOS 15 环境验证。该候选仅面向 RootHide，不把降低版本号视为普通 rootless / rootful 适配。
+内存后端优先使用目标进程提供的完整 `substrate_vm_protect` / `substrate_hook_memory` 接口；两者均缺失时，尝试基于进程调试权限的本地 COW 后端。仅缺一项时保持提交失败，避免混用不完整的服务接口。独立执行页中的写入器负责拷贝和恢复原权限，恢复首次失败时在返回调用页之前额外重试一次，并保留首次错误码供事务回滚。初始化失败可在后续调用中重试，成功选择后固定使用同一成对后端。持续权限恢复失败并不具备通用同页返回保证，仍列为设备验收限制。dyld SPI、旧/新共享缓存符号表、实际 C / Objective-C Hook、插件加载和 SpringBoard 安全模式仍需在目标 iOS 15 环境验证。该候选仅面向 RootHide，不把降低版本号视为普通 rootless / rootful 适配。
+
+`1.6.9-25+roothide.1` 基于上游 `w2599/libhooker-roothide` 1.6.9-25（含入口覆盖分析、共享缓存索引、系统子框架 header-relay 修复），合入本 fork 的 iOS 15 镜像查找、fork-state 修复与 Configurator；Dopamine 2 内存后端沿用本 fork 的增强移植（写入器内重试权限恢复）。移植范围、回归方法和剩余限制见 [移植记录](docs/upstream-memory-port.md)。
 
 ## 代码结构
 
