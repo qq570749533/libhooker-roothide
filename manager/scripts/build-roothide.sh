@@ -61,7 +61,7 @@ cp "$root/README.md" "$stage/usr/share/doc/$package/README.md"
 
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: $package
-Name: libhooker Configurator (RootHide)
+Name: libhooker Configurator
 Version: $version
 Architecture: iphoneos-arm64e
 Priority: optional
