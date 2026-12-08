@@ -567,12 +567,13 @@ final class ProcessHeaderView: UIView {
         addSubview(iconView)
         addSubview(stack)
         NSLayoutConstraint.activate([
-            iconView.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor, constant: 4),
+            // 与 insetGrouped 分组的左边缘对齐（分组左右各缩进 20pt）。
+            iconView.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 20),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
             iconView.widthAnchor.constraint(equalToConstant: 60),
             iconView.heightAnchor.constraint(equalToConstant: 60),
             stack.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 14),
-            stack.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+            stack.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -20),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
     }

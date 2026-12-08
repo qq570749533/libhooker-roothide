@@ -65,6 +65,8 @@ class LaunchServiceListView: BaseTableViewController {
         super.viewDidLoad()
         title = String(localizationKey: serviceFilter == .apps ? "Applications" : "Daemons")
         navigationItem.largeTitleDisplayMode = .never
+        // 分组表格没有表头时系统会补一段默认留白，放一个极矮的表头去掉它。
+        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNonzeroMagnitude))
         searchController.loadViewIfNeeded()
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
@@ -139,6 +141,12 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
+    }
+
+    // 分组样式下第一个分区默认顶部留白偏大（搜索栏下空一大截），收紧到与系统设置相近。
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        if section == 0 { return customizedServices.isEmpty ? 12 : 36 }
+        return UITableView.automaticDimension
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

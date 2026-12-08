@@ -45,6 +45,10 @@ commands for respring, ldrestart, or userspace reboot. The Apply dialog instruct
 the user to restart the target app or respring SpringBoard. Use Dopamine for a
 userspace reboot. Running processes do not reload these settings live.
 
+### Changes in 1.5.6
+
+- Align the app page header icon with the rounded groups; remove the extra gap above the first section in the app and daemon lists.
+
 ### Changes in 1.5.5
 
 - Full "Native Pro" redesign: home status card (version, injection state, jailbreak and iOS), 18 pt rounded groups, semantic system colours, process rows show customized counts, app list with real app icons and a Customized section, app page header with icon and mode badge, tweak rows with icons and a selected count, empty and no-result states, haptic feedback on switches.
@@ -109,7 +113,7 @@ Xcode project. It calls the actual `jbroot` / `rootfs` APIs from
 Default outputs:
 
 - App: `.build/roothide/Build/Products/Release-iphoneos/libhooker.app`.
-- Package: `packages/org.coolstar.libhooker-configurator_1.5.5_iphoneos-arm64e.deb`.
+- Package: `packages/org.coolstar.libhooker-configurator_1.5.6_iphoneos-arm64e.deb`.
 - Package app payload: `/Applications/libhooker.app`, signed by `ldid` with
   [Entitlements-roothide.plist](Entitlements-roothide.plist). `IsTweakManager` is
   set on the packaged app. No helper, setuid file, or maintainer script is added.
