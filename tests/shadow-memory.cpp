@@ -971,11 +971,15 @@ static void testTransactionPreparesOutsideLock(void) {
     REQUIRE(LHPatchMemory(&request, 1) == 1);
     REQUIRE(mock.prepares == 1 && !mock.preparedWhileLocked && mock.pauses == 1);
     REQUIRE(!LHMemoryLockHeld());
+    REQUIRE(!memcmp(memory + 32, &value, sizeof(value)));
+    // 嵌套在已持锁事务中的公开入口不再预热（预热只发生在锁外）。
+    resetFixture();
+    value = 0x99aabbcc;
     LHLockMemory();
     REQUIRE(LHPatchMemory(&request, 1) == 1);
     REQUIRE(LHMemoryLockHeld());
     LHUnlockMemory();
-    REQUIRE(mock.prepares == 1 && !mock.preparedWhileLocked);
+    REQUIRE(mock.prepares == 0 && !mock.preparedWhileLocked && mock.pauses == 1);
     REQUIRE(!memcmp(memory + 32, &value, sizeof(value)));
 }
 

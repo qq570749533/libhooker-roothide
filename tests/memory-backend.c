@@ -202,10 +202,16 @@ static void testCommitProtection(void) {
     REQUIRE(timings.patchCalls >= 1 && timings.regionCalls >= 1);
     LHTakeBackendTimings(&timings);
     REQUIRE(!timings.patchCalls && !timings.regionCalls && !timings.patchBytes);
+    // 没有脏字节时不调用后端。
+    resetFixture(VM_PROT_READ | VM_PROT_EXECUTE);
+    REQUIRE(LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ | VM_PROT_EXECUTE));
+    REQUIRE(!mock.patches || LHInitializeMemory().patch == mockLegacyPatch);
     resetFixture(VM_PROT_READ);
+    dirtyRange(8, 8);
     REQUIRE(!LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ | VM_PROT_EXECUTE));
     REQUIRE(!mock.patches && !mock.protects);
     resetFixture(VM_PROT_READ);
+    dirtyRange(8, 8);
     mock.failedProtectionCall = 1;
     REQUIRE(!LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ));
     REQUIRE(mock.patches == 1 && mock.protection == (VM_PROT_READ | VM_PROT_EXECUTE));
