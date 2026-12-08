@@ -31,7 +31,7 @@ $(LH_ENGINE_NAME)_LINKAGE_TYPE = both
 libinjector_FILES = injector/injector.c injector/config-policy.c
 libinjector_CFLAGS = -Ilibhooker/include
 libinjector_FRAMEWORKS = CoreFoundation
-libinjector_LDFLAGS = -lobjc -lroothide -Wl,-needed_library,$(THEOS_OBJ_DIR)/$(LH_ENGINE_NAME).dylib
+libinjector_LDFLAGS = -lobjc -lroothide
 libinjector_INSTALL_PATH = /usr/lib/libhooker
 
 MobileSafety_FILES = safemode/MobileSafety.m safemode/safe-mode-ui.m safemode/crash-guard.c
