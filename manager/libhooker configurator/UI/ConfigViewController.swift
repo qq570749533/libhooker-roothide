@@ -193,7 +193,8 @@ class ConfigViewController: UITableViewController {
             self.lastCompletedRefresh = Date().timeIntervalSince1970
             if self.refreshPending {
                 self.refreshPending = false
-                self.fetch(force: false)
+                // 补跑必须真正执行：force: false 会被 2 秒节流吞掉，列表停在旧状态、下拉指示器一直转。
+                self.fetch(force: true)
                 return
             }
             self.navigationItem.rightBarButtonItem?.isEnabled = self.preferencesReady

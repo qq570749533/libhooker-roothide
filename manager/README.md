@@ -45,6 +45,11 @@ commands for respring, ldrestart, or userspace reboot. The Apply dialog instruct
 the user to restart the target app or respring SpringBoard. Use Dopamine for a
 userspace reboot. Running processes do not reload these settings live.
 
+### Changes in 1.5.3
+
+- A refresh requested while another refresh is running now actually reruns (it was swallowed by the two-second throttle, leaving the list stale and the pull-to-refresh spinner running).
+- Removed the unused SwiftUI `TweakCompatibility.swift` (not part of the Xcode target).
+
 ### Changes in 1.5.2
 
 - The jailbreak row reads Dopamine RootHide's own version from `jbroot/basebin/.version` and `.version-roothide` (for example 3.0.13-30) instead of the libroothide package version (0.1.0); other RootHide environments show RootHide.
@@ -96,7 +101,7 @@ Xcode project. It calls the actual `jbroot` / `rootfs` APIs from
 Default outputs:
 
 - App: `.build/roothide/Build/Products/Release-iphoneos/libhooker.app`.
-- Package: `packages/org.coolstar.libhooker-configurator_1.5.2_iphoneos-arm64e.deb`.
+- Package: `packages/org.coolstar.libhooker-configurator_1.5.3_iphoneos-arm64e.deb`.
 - Package app payload: `/Applications/libhooker.app`, signed by `ldid` with
   [Entitlements-roothide.plist](Entitlements-roothide.plist). `IsTweakManager` is
   set on the packaged app. No helper, setuid file, or maintainer script is added.
