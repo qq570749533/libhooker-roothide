@@ -1,0 +1,104 @@
+# Codemagic 构建，复刻 .github/workflows/roothide-build.yml（GitHub macOS 排队时使用）。
+# 凭据只在 Codemagic 账号侧，仓库内不保存任何 token。
+workflows:
+  libhooker-roothide:
+    name: libhooker roothide (iOS 15)
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: 16.4
+      vars:
+        THEOS: /Users/builder/theos
+        THEOS_PACKAGE_SCHEME: roothide
+        FINALPACKAGE: "1"
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+        HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+        SDK_COMMIT: 4a48e5409f8ea6ac422c44d91b86fa0f8ae010ff
+    scripts:
+      - name: Toolchain information
+        script: |
+          set -euo pipefail
+          uname -a; xcodebuild -version; sw_vers
+      - name: Host runtime regression
+        script: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --target worker/host-test-deps unicorn==2.1.2 ||
+            python3 -m pip install --disable-pip-version-check --break-system-packages --target worker/host-test-deps unicorn==2.1.2
+          export PYTHONPATH="$PWD/worker/host-test-deps${PYTHONPATH:+:$PYTHONPATH}"
+          python3 -c 'import unicorn; assert unicorn.__version__ == "2.1.2"'
+          bash scripts/test-host.sh 2>&1 | tee host-tests.log
+      - name: Reproduce shipped22 fork-state failure
+        script: |
+          set -euo pipefail
+          bash scripts/test-shipped22-fork-regression.sh 2>&1 | tee fork-regression.log
+      - name: Configurator preference regression
+        script: |
+          set -euo pipefail
+          bash manager/tests/run.sh 2>&1 | tee manager-tests.log
+      - name: Install packaging tools
+        script: |
+          set -euo pipefail
+          for formula in dpkg ldid make; do
+            brew list --versions "$formula" >/dev/null 2>&1 || brew install "$formula"
+          done
+      - name: Install roothide Theos
+        script: |
+          set -euo pipefail
+          rm -rf "$THEOS"
+          git init "$THEOS"
+          git -C "$THEOS" remote add origin https://github.com/roothide/theos.git
+          git -C "$THEOS" fetch --depth 1 origin "$THEOS_COMMIT"
+          git -C "$THEOS" checkout --detach FETCH_HEAD
+          git -C "$THEOS" submodule update --init --recursive
+          test -f "$THEOS/vendor/lib/iphone/roothide/libroothide.tbd"
+          test -f "$THEOS/makefiles/common.mk"
+      - name: Install iPhoneOS17.3.1 SDK
+        script: |
+          set -euo pipefail
+          rm -rf /tmp/ios-sdks
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/xybp888/iOS-SDKs.git /tmp/ios-sdks
+          git -C /tmp/ios-sdks sparse-checkout set iPhoneOS17.3.1.sdk
+          git -C /tmp/ios-sdks fetch --depth 1 origin "$SDK_COMMIT"
+          git -C /tmp/ios-sdks checkout --detach "$SDK_COMMIT"
+          mkdir -p "$THEOS/sdks"
+          cp -R /tmp/ios-sdks/iPhoneOS17.3.1.sdk "$THEOS/sdks/"
+          test -f "$THEOS/sdks/iPhoneOS17.3.1.sdk/SDKSettings.plist"
+      - name: Packaging regression
+        script: |
+          set -euo pipefail
+          python3 tests/test-ios15-packaging.py
+      - name: Build package
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix make)/libexec/gnubin:$THEOS/bin:$PATH"
+          rm -rf packages
+          make clean
+          make package 2>&1 | tee build.log
+          ls -l packages/
+      - name: Verify package
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix make)/libexec/gnubin:$THEOS/bin:$PATH"
+          for deb in packages/*.deb; do python3 scripts/verify-package.py "$deb"; done
+      - name: Build optional Configurator
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix make)/libexec/gnubin:$THEOS/bin:$PATH"
+          make -C manager -f build-roothide.mk package 2>&1 | tee manager-build.log
+          for deb in manager/packages/*.deb; do python3 scripts/verify-configurator-package.py "$deb"; done
+      - name: Build standalone diagnostics
+        script: |
+          set -euo pipefail
+          export PATH="$(brew --prefix make)/libexec/gnubin:$THEOS/bin:$PATH"
+          bash scripts/build-device-image-lookup.sh
+          bash scripts/build-device-rollback.sh
+          bash scripts/build-device-compat.sh
+          shasum -a 256 packages/*.deb manager/packages/*.deb
+    artifacts:
+      - packages/*.deb
+      - manager/packages/*.deb
+      - "*.log"
+      - worker/lh-image-probe
+      - worker/device-rollback/DeviceRollback-*
+      - worker/device-compat/DeviceCompat-*
