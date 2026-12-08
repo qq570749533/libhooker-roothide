@@ -50,10 +50,22 @@ public class DeviceInfo {
         #if targetEnvironment(simulator)
         return "Simulator"
         #elseif LHC_ROOTHIDE
-        if let version = packagesList["roothide"]?.version {
-            return "Dopamine RootHide \(version)"
+        // packagesList["roothide"] 是 libroothide 软件包（如 0.1.0），不是越狱版本。
+        // Dopamine RootHide 把版本写在 jbroot/basebin：.version 为上游版本，.version-roothide 为 RootHide 发布号，
+        // 与 Dopamine 应用 CFBundleShortVersionString 的拼法一致（如 3.0.13-30）。
+        func basebinValue(_ name: String) -> String? {
+            guard let text = try? String(contentsOfFile: LHRootPath("/basebin/" + name), encoding: .utf8) else { return nil }
+            let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.isEmpty ? nil : value
         }
-        return "Dopamine RootHide"
+        guard let base = basebinValue(".version") else {
+            // 没有 basebin 的 RootHide 环境（如 Bootstrap）不冒充 Dopamine。
+            return "RootHide"
+        }
+        if let release = basebinValue(".version-roothide") {
+            return "Dopamine RootHide \(base)-\(release)"
+        }
+        return "Dopamine RootHide \(base)"
         #else
         guard !detectOdysseyRa1n() else {
             return "Odysseyra1n"

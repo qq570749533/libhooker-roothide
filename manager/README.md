@@ -47,6 +47,7 @@ userspace reboot. Running processes do not reload these settings live.
 
 ### Changes in 1.5.2
 
+- The jailbreak row reads Dopamine RootHide's own version from `jbroot/basebin/.version` and `.version-roothide` (for example 3.0.13-30) instead of the libroothide package version (0.1.0); other RootHide environments show RootHide.
 - Package maintainer and author list Doimty as the roothide port maintainer; icon and depiction point to doimty.github.io. No code changes.
 
 ### Changes in 1.5.1
