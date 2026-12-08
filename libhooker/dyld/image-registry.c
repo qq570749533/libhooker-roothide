@@ -15,15 +15,9 @@ static struct LHImageRecord *imageRecords;
 static struct LHImageRecord **imageTail = &imageRecords;
 static pthread_mutex_t imageLock = PTHREAD_MUTEX_INITIALIZER;
 
-// libdyld 导出的路径查询只定位镜像，不像 dladdr 那样再搜索最近符号。
-extern const char *dyld_image_path_containing_address(const void *address) __attribute__((weak_import));
-
+// 1.6.9-35：撤回 -28 的 dyld_image_path_containing_address，路径查询恢复为 dladdr。
 // 只在查询时解析路径；镜像已卸载时返回空，由调用者跳过。
 static const char *LHImagePath(const void *header) {
-    if (dyld_image_path_containing_address) {
-        const char *path = dyld_image_path_containing_address(header);
-        if (path) return path;
-    }
     Dl_info info = {0};
     return dladdr(header, &info) && info.dli_fbase == header ? info.dli_fname : NULL;
 }

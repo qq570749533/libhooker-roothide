@@ -66,8 +66,8 @@ with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as dire
     assert ids == [identity, identity], ids
     dependencies = subprocess.check_output(["xcrun", "dyld_info", "-linked_dylibs",
         str(root / "usr/lib/libhooker/libinjector.dylib")], text=True)
-    # 加载器不能强制载入 Hook 引擎；引擎只随链接它的插件按需加载，和 ElleKit 一致。
-    assert identity not in dependencies and f"/{alias_name}.dylib" not in dependencies
+    # 1.6.9-35：撤回 -28，加载器恢复为强制依赖 Hook 引擎（与 1.6.9-27 一致）。
+    assert dependencies.count(identity) == 2 and f"/{alias_name}.dylib" not in dependencies
     required = ("LHHookFunctions", "LHPatchMemory", "LHExecMemory", "LHOpenImage", "LHFindSymbols", "LHCloseImage",
                 "LHWriteMemory", "LHVersion", "LHStrError",
                 "LBHookMessage", "MSHookFunction", "MSHookMessageEx", "MSGetImageByName", "MSFindSymbol",
