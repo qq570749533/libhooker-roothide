@@ -87,8 +87,8 @@ static void *mockDlsym(void *handle, const char *name) {
 // 返回独立维护的当前权限，读取权限不会触发真实的 Mach 变更。
 static kern_return_t mockRegion(vm_map_t task, mach_vm_address_t *address, mach_vm_size_t *size,
         natural_t *depth, vm_region_recurse_info_t info, mach_msg_type_number_t *count) {
-    REQUIRE(task == mach_task_self() && *depth == 0 && *count == VM_REGION_SUBMAP_INFO_COUNT_64);
-    vm_region_submap_info_64_t output = (vm_region_submap_info_64_t)info;
+    REQUIRE(task == mach_task_self() && *depth == 0 && *count == VM_REGION_SUBMAP_SHORT_INFO_COUNT_64);
+    vm_region_submap_short_info_64_t output = (vm_region_submap_short_info_64_t)info;
     memset(output, 0, sizeof(*output));
     *size = PAGE_SIZE;
     output->protection = *address == (uintptr_t)memory ? mock.protection : VM_PROT_READ | VM_PROT_EXECUTE;
