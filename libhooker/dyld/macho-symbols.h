@@ -17,6 +17,7 @@ static inline bool LHAllSymbolsFound(void *const *results, size_t count) {
 }
 
 uintptr_t LHImageSlide(const void *image);
+bool LHImageContainsAddress(const void *image, uintptr_t slide, uintptr_t address);
 void LHSearchTable(const void *image, uintptr_t slide, const struct nlist_64 *symbols,
                    size_t count, const char *strings, size_t stringSize,
                    const char **names, void **results, size_t wanted);

@@ -152,6 +152,100 @@ int main(void) {
     all_plugins(&context);
     REQUIRE(unlink(preferencePath)==0);REQUIRE(unlink(other)==0);
 
+    // ---- Filter 解析缓存 ----
+    char cachePath[PATH_MAX];
+    REQUIRE(snprintf(cachePath,sizeof(cachePath),"%s/filter-cache.bin",root) < sizeof(cachePath));
+    char pluginB[PATH_MAX], pluginA[PATH_MAX];
+    REQUIRE(snprintf(pluginB,sizeof(pluginB),"%sPluginB.plist",directory) < sizeof(pluginB));
+    REQUIRE(snprintf(pluginA,sizeof(pluginA),"%sPluginA.plist",directory) < sizeof(pluginA));
+    const char *matching="<plist version=\"1.0\"><dict><key>Filter</key><dict><key>Executables</key><array><string>PolicyFixture</string></array></dict></dict></plist>";
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_PATH",cachePath,1) == 0);
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_WRITE","1",1) == 0);
+
+    // 首个可写进程解析全部 plist 并写出缓存；之后的进程只核对签名，不再解析。
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    struct stat cacheInfo; REQUIRE(stat(cachePath,&cacheInfo)==0 && (cacheInfo.st_mode & 0777)==0644);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==0);
+    // 只读进程（沙盒/非 root）同样使用有效缓存，但不写回。
+    REQUIRE(unsetenv("LH_TEST_FILTER_CACHE_WRITE") == 0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==0);
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_WRITE","1",1) == 0);
+
+    // 原地改写一个 plist：只重新解析该条目，结果立即生效并写回缓存。
+    write_text(pluginB,"<plist version=\"1.0\"><dict><key>Filter</key><dict><key>Executables</key><array><string>DifferentExecutable</string></array></dict></dict></plist>");
+    reset_loads(); filterParseCount=0; tweaks_iterate(&context);
+    REQUIRE(loadCount==2); check_name(0,"Manager.dylib"); check_name(1,"PluginA.dylib");
+    REQUIRE(filterParseCount==1);
+    reset_loads(); filterParseCount=0; tweaks_iterate(&context);
+    REQUIRE(loadCount==2 && filterParseCount==0);
+    write_text(pluginB,matching);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==1);
+
+    // 无效元素之前的字符串仍按顺序判断，之后的列表不再判断；缓存前后结果一致。
+    write_text(pluginA,"<plist version=\"1.0\"><dict><key>Filter</key><dict><key>Classes</key><array><integer>1</integer></array><key>Executables</key><array><string>PolicyFixture</string></array></dict></dict></plist>");
+    for (unsigned pass=0;pass<2;pass++) {
+        reset_loads(); filterParseCount=0; tweaks_iterate(&context);
+        REQUIRE(loadCount==2); check_name(0,"Manager.dylib"); check_name(1,"PluginB.dylib");
+        REQUIRE(filterParseCount==(pass?0:1));
+    }
+    write_text(pluginA,"<plist version=\"1.0\"><dict><key>Filter</key><dict><key>Classes</key><array><string>NSObject</string><integer>1</integer></array></dict><key>CoreFoundationVersion</key><array><real>1.0</real></array></dict></plist>");
+    for (unsigned pass=0;pass<2;pass++) {
+        filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==(pass?0:1));
+    }
+    // 版本范围按当前进程比较：上界低于当前 CoreFoundation 版本时不注入，缓存前后一致。
+    write_text(pluginA,"<plist version=\"1.0\"><dict><key>Filter</key><dict><key>CoreFoundationVersion</key><array><real>1.0</real><real>2.0</real></array><key>Executables</key><array><string>PolicyFixture</string></array></dict></dict></plist>");
+    for (unsigned pass=0;pass<2;pass++) {
+        reset_loads(); filterParseCount=0; tweaks_iterate(&context);
+        REQUIRE(loadCount==2); check_name(0,"Manager.dylib"); check_name(1,"PluginB.dylib");
+        REQUIRE(filterParseCount==(pass?0:1));
+    }
+    write_text(pluginA,matching);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==1);
+
+    // 目录增删使整个缓存失效。
+    char extraDylib[PATH_MAX], extraPlist[PATH_MAX];
+    REQUIRE(snprintf(extraDylib,sizeof(extraDylib),"%sExtra.dylib",directory) < sizeof(extraDylib));
+    REQUIRE(snprintf(extraPlist,sizeof(extraPlist),"%sExtra.plist",directory) < sizeof(extraPlist));
+    write_text(extraPlist,"<plist version=\"1.0\"><dict><key>Filter</key><dict><key>Executables</key><array><string>Nobody</string></array></dict></dict></plist>");
+    write_text(extraDylib,"inert\n");
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==5);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==0);
+    REQUIRE(unlink(extraDylib)==0); REQUIRE(unlink(extraPlist)==0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+
+    // 校验和不符的缓存被拒绝；结果不变，可写进程随后重写。
+    int cacheFd=open(cachePath,O_RDWR); REQUIRE(cacheFd>=0);
+    REQUIRE(pwrite(cacheFd,"\xff",1,40)==1); REQUIRE(close(cacheFd)==0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==0);
+    // 截断的缓存同样被拒绝。
+    REQUIRE(truncate(cachePath,30)==0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    // 组/其他用户可写的缓存不被信任。
+    REQUIRE(chmod(cachePath,0666)==0);
+    REQUIRE(unsetenv("LH_TEST_FILTER_CACHE_WRITE") == 0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_WRITE","1",1) == 0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    REQUIRE(stat(cachePath,&cacheInfo)==0 && (cacheInfo.st_mode & 0777)==0644);
+    // 缓存是符号链接时不跟随。
+    char cacheTarget[PATH_MAX];
+    REQUIRE(snprintf(cacheTarget,sizeof(cacheTarget),"%s/cache-target.bin",root) < sizeof(cacheTarget));
+    REQUIRE(rename(cachePath,cacheTarget)==0); REQUIRE(symlink(cacheTarget,cachePath)==0);
+    REQUIRE(unsetenv("LH_TEST_FILTER_CACHE_WRITE") == 0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    REQUIRE(unlink(cachePath)==0); REQUIRE(unlink(cacheTarget)==0);
+    // 缓存路径不可写时退回现有逻辑。
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_WRITE","1",1) == 0);
+    char missingCache[PATH_MAX];
+    REQUIRE(snprintf(missingCache,sizeof(missingCache),"%s/missing/filter-cache.bin",root) < sizeof(missingCache));
+    REQUIRE(setenv("LH_TEST_FILTER_CACHE_PATH",missingCache,1) == 0);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    filterParseCount=0; all_plugins(&context); REQUIRE(filterParseCount==4);
+    REQUIRE(unsetenv("LH_TEST_FILTER_CACHE_PATH") == 0);
+    REQUIRE(unsetenv("LH_TEST_FILTER_CACHE_WRITE") == 0);
+
     for(unsigned i=0;i<4;i++)for(unsigned j=0;j<2;j++){
         char path[PATH_MAX];
         REQUIRE(snprintf(path,sizeof(path),"%s%s.%s",directory,names[i],j?"plist":"dylib")<sizeof(path));

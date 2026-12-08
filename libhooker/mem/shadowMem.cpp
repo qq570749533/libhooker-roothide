@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <atomic>
 #include <map>
 #include <new>
 #include <pthread.h>
@@ -22,8 +23,10 @@
 #include "header-relay.h"
 #include "writeMem.h"
 #include <mach/mach_vm.h>
+#include <mach/mach_time.h>
 #include <os/log.h>
 #include <time.h>
+#include <stdlib.h>
 #endif
 
 extern "C" bool LHCommitMemory(uintptr_t destination, const void *data, size_t size);
@@ -40,6 +43,28 @@ struct LHShadowPage {
 static std::map<uintptr_t, LHShadowPage> *shadowPages;
 static pthread_mutex_t shadowPagesLock;
 static pthread_once_t once = PTHREAD_ONCE_INIT;
+// 递归深度只在持锁时修改；持有者只由持锁线程自己写入，其他线程读到的永远不是自己。
+static unsigned shadowPagesDepth;
+static std::atomic<pthread_t> shadowPagesOwner;
+#ifdef LH_ROOTHIDE
+// 提交诊断在持锁时记录，最外层事务释放锁之后才写日志，日志系统不在锁内被调用。
+// 分段时间点均为 mach_absolute_time 计数（读 commpage，暂停区内可用），输出时再换算。
+enum {
+    LHStageStart, LHStagePrepared, LHStagePaused, LHStageRefreshed, LHStageValidated,
+    LHStageRelays, LHStageTargets, LHStageResumed, LHStageFinished, LHStageCount
+};
+struct LHCommitDiagnostics {
+    bool pending;
+    bool success;
+    unsigned pages;
+    unsigned threads;
+    unsigned resumeFailures;
+    kern_return_t resumeError;
+    uint64_t stages[LHStageCount];
+    struct LHBackendTimings backend;
+};
+static LHCommitDiagnostics commitDiagnostics;
+#endif
 
 // 创建递归锁，允许批量 Hook 内部复用读写接口。
 static void LHInitializeShadowPages(void) {
@@ -55,11 +80,68 @@ static void LHInitializeShadowPages(void) {
 extern "C" void LHLockMemory(void) {
     pthread_once(&once, LHInitializeShadowPages);
     pthread_mutex_lock(&shadowPagesLock);
+    if (shadowPagesDepth++ == 0) shadowPagesOwner.store(pthread_self(), std::memory_order_relaxed);
 }
 
 // 结束当前补丁事务。
 extern "C" void LHUnlockMemory(void) {
+    if (--shadowPagesDepth == 0) shadowPagesOwner.store(pthread_t(), std::memory_order_relaxed);
     pthread_mutex_unlock(&shadowPagesLock);
+}
+
+// 当前线程是否持有事务锁；内存后端据此避免在锁内向 dyld 解析符号。
+extern "C" bool LHMemoryLockHeld(void) {
+    return pthread_equal(shadowPagesOwner.load(std::memory_order_relaxed), pthread_self()) != 0;
+}
+
+// 公开 Hook/补丁入口使用：先在锁外完成可能进入 dyld 的后端解析，再取得事务锁。
+// 锁顺序固定为 dyld 内部锁 -> shadowPagesLock，持有本锁时不再进入 dyld。
+extern "C" void LHBeginMemoryTransaction(void) {
+#ifdef LH_ROOTHIDE
+    if (!LHMemoryLockHeld()) LHPrepareMemory();
+#endif
+    LHLockMemory();
+}
+
+// 与 LHBeginMemoryTransaction 配对；最外层释放锁之后输出本次提交诊断。
+extern "C" void LHEndMemoryTransaction(void) {
+#ifdef LH_ROOTHIDE
+    LHCommitDiagnostics record = {};
+    if (shadowPagesDepth == 1 && commitDiagnostics.pending) {
+        record = commitDiagnostics;
+        commitDiagnostics = LHCommitDiagnostics();
+    }
+#endif
+    LHUnlockMemory();
+#ifdef LH_ROOTHIDE
+    if (!record.pending) return;
+    int savedError = errno;
+    if (os_log_type_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEBUG)) {
+        mach_timebase_info_data_t base = {1, 1};
+        mach_timebase_info(&base);
+        if (!base.denom) base.numer = base.denom = 1;
+        auto us = [&](uint64_t ticks) -> unsigned long long {
+            return (unsigned long long)(ticks * base.numer / base.denom / 1000);
+        };
+        auto stage = [&](int from, int to) -> unsigned long long {
+            return record.stages[to] >= record.stages[from] ? us(record.stages[to] - record.stages[from]) : 0;
+        };
+        os_log_debug(OS_LOG_DEFAULT, "libhooker commit: [%{public}s] %u pages, %u threads paused, %llu us, %{public}s; "
+            "stages us: alloc %llu, prepare+pause %llu, refresh %llu, validate %llu, relays %llu, targets %llu, resume %llu, finish %llu; "
+            "backend: patch %llu us (thread cpu %llu us) x%u %llu bytes, region query %llu us x%u, protect restore %llu us (+%u protect), icache %llu us",
+            getprogname(), record.pages, record.threads, stage(LHStageStart, LHStageFinished), record.success ? "ok" : "failed",
+            stage(LHStageStart, LHStagePrepared), stage(LHStagePrepared, LHStagePaused), stage(LHStagePaused, LHStageRefreshed),
+            stage(LHStageRefreshed, LHStageValidated), stage(LHStageValidated, LHStageRelays), stage(LHStageRelays, LHStageTargets),
+            stage(LHStageTargets, LHStageResumed), stage(LHStageResumed, LHStageFinished),
+            us(record.backend.patchTicks), (unsigned long long)(record.backend.patchCPUNanoseconds / 1000), record.backend.patchCalls,
+            (unsigned long long)record.backend.patchBytes, us(record.backend.regionTicks), record.backend.regionCalls,
+            us(record.backend.restoreTicks), record.backend.protectCalls, us(record.backend.icacheTicks));
+    }
+    if (record.resumeFailures)
+        os_log_error(OS_LOG_DEFAULT, "libhooker commit: %u threads failed to resume (last error %d)",
+            record.resumeFailures, record.resumeError);
+    errno = savedError;
+#endif
 }
 
 // 通过统一入口读取完整页，提交前刷新也必须检查内核报告的实际长度。
@@ -239,6 +321,13 @@ extern "C" bool LHCommitShadowPages(void) {
 #else
     size_t scratchSize = PAGE_SIZE;
 #endif
+#ifdef LH_ROOTHIDE
+    uint64_t stages[LHStageCount] = {};
+    stages[LHStageStart] = mach_absolute_time();
+    struct LHBackendTimings ignoredTimings;
+    // 丢弃事务前的零散计时（跳板页权限等），只统计本次提交。
+    LHTakeBackendTimings(&ignoredTimings);
+#endif
     uint8_t *scratch = hasDirtyPages ? (uint8_t *)malloc(scratchSize) : NULL;
     bool success = !hasDirtyPages || scratch;
 #ifdef LH_ROOTHIDE
@@ -263,12 +352,13 @@ extern "C" bool LHCommitShadowPages(void) {
     bool pointersPublished = false;
     bool rollbackFailed = false;
     // 诊断：记录每次提交的页数、暂停线程数和耗时，只在线程恢复后用 debug 级日志输出。
-    uint64_t commitStart = hasDirtyPages ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
     unsigned dirtyPageCount = 0;
     if (hasDirtyPages)
         for (const auto &entry : *shadowPages) dirtyPageCount += entry.second.dirty;
+    stages[LHStagePrepared] = mach_absolute_time();
     if (success && hasDirtyPages) success = LHPauseThreads(&pause);
     unsigned pausedThreadCount = pause.count;
+    stages[LHStagePaused] = mach_absolute_time();
 #endif
     // 先刷新全部脏页；任一读取失败时，尚未向底层提交任何页面。
     if (success && hasDirtyPages) {
@@ -280,9 +370,12 @@ extern "C" bool LHCommitShadowPages(void) {
         }
     }
 #ifdef LH_ROOTHIDE
+    stages[LHStageRefreshed] = mach_absolute_time();
     if (success && hasDirtyPages) success = LHValidateHookResources(&pause) && LHPrepareHookPointers();
+    stages[LHStageValidated] = mach_absolute_time();
     // 任意已发布 original 都可能依赖本批其他页的中继，不能等到逐页入口提交时才写入。
     if (success && hasDirtyPages) success = LHSubmitShadowPages(scratch, true);
+    stages[LHStageRelays] = mach_absolute_time();
     if (success && hasDirtyPages) {
         LHPublishHookPointers();
         pointersPublished = true;
@@ -304,12 +397,21 @@ extern "C" bool LHCommitShadowPages(void) {
         if (!rollbackFailed) rollbackFailed = !LHRollbackShadowPages(scratch, true);
     }
     preserveResources = success || rollbackFailed;
+    stages[LHStageTargets] = mach_absolute_time();
     LHResumeThreads(&pause);
+    stages[LHStageResumed] = mach_absolute_time();
     LHFinishHookResources(preserveResources);
+    stages[LHStageFinished] = mach_absolute_time();
     if (hasDirtyPages) {
-        uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - commitStart;
-        os_log_debug(OS_LOG_DEFAULT, "libhooker commit: %u pages, %u threads paused, %llu us, %{public}s",
-            dirtyPageCount, pausedThreadCount, (unsigned long long)(elapsed / 1000), success ? "ok" : "failed");
+        // 只记录，不在持锁时调用日志系统；由 LHEndMemoryTransaction 在释放锁后输出。
+        commitDiagnostics.pending = true;
+        commitDiagnostics.success = success;
+        commitDiagnostics.pages = dirtyPageCount;
+        commitDiagnostics.threads = pausedThreadCount;
+        commitDiagnostics.resumeFailures += pause.resumeFailures;
+        if (pause.resumeFailures) commitDiagnostics.resumeError = pause.resumeError;
+        memcpy(commitDiagnostics.stages, stages, sizeof(stages));
+        LHTakeBackendTimings(&commitDiagnostics.backend);
     }
 #endif
     free(scratch);

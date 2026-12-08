@@ -32,6 +32,29 @@ uintptr_t LHImageSlide(const void *image) {
     return UINTPTR_MAX;
 }
 
+// 按段映射范围判断地址归属，代替 dladdr 的最近符号搜索；调用者保证镜像仍被持有。
+// __PAGEZERO 不映射，共享缓存的 __LINKEDIT 由所有镜像共用，二者都不能证明归属。
+bool LHImageContainsAddress(const void *image, uintptr_t slide, uintptr_t address) {
+    const struct mach_header_64 *header = image;
+    if (!header || !address || header->magic != MH_MAGIC_64 || slide == UINTPTR_MAX) return false;
+    const uint8_t *cursor = (const void *)(header + 1);
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        const struct load_command *command = LHCommand(header, cursor);
+        if (!command) return false;
+        if (command->cmd == LC_SEGMENT_64 && command->cmdsize >= sizeof(struct segment_command_64)) {
+            const struct segment_command_64 *segment = (const void *)command;
+            bool unmapped = !segment->initprot && !segment->maxprot;
+            if (segment->vmsize && !unmapped && strncmp(segment->segname, "__LINKEDIT", 16)) {
+                // slide 按模运算还原实际地址，与 LHSignSymbol 一致。
+                uintptr_t start = (uintptr_t)segment->vmaddr + slide;
+                if (address >= start && address - start < segment->vmsize) return true;
+            }
+        }
+        cursor += command->cmdsize;
+    }
+    return false;
+}
+
 // 仅为指令段中的符号添加 PAC，保留数据符号的原始地址。
 static void *LHSignSymbol(const void *image, uint64_t value, uintptr_t slide) {
     const struct mach_header_64 *header = image;

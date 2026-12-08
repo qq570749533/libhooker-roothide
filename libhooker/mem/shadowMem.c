@@ -69,7 +69,8 @@ bool LHWriteMemoryInternal(void *destination, const void *data, size_t size){
 // 在同一事务内提交整批内存补丁。
 LIBHOOKER_EXPORT int LHPatchMemory(const struct LHMemoryPatch *patches, int count){
     if (!patches || count < 0) { errno = LIBHOOKER_ERR_VM; return 0; }
-    LHLockMemory();
+    // 锁外完成后端解析，持有事务锁期间不进入 dyld。
+    LHBeginMemoryTransaction();
     int successCount = 0;
     errno = 0;
     for (int i = 0; i < count; i++){
@@ -82,7 +83,7 @@ LIBHOOKER_EXPORT int LHPatchMemory(const struct LHMemoryPatch *patches, int coun
         successCount = 0;
     }
     int commitError = errno;
-    LHUnlockMemory();
+    LHEndMemoryTransaction();
     errno = commitError;
     return successCount;
 }

@@ -257,12 +257,11 @@ LIBHOOKER_EXPORT void LHCloseImage(struct libhooker_image *image) {
     free(image);
 }
 
-// 用 dyld 的地址归属查询排除来自普通依赖或重导出的候选。
+// 按本镜像的段范围排除来自普通依赖或重导出的候选；不再用 dladdr 做最近符号搜索。
 static bool LHSymbolBelongsToImage(const struct libhooker_image *image, void *symbol) {
     if (!symbol) return false;
-    const void *address = ptrauth_strip(symbol, ptrauth_key_function_pointer);
-    Dl_info info = {0};
-    return dladdr(address, &info) && info.dli_fbase == image->imageHeader;
+    uintptr_t address = (uintptr_t)ptrauth_strip(symbol, ptrauth_key_function_pointer);
+    return LHImageContainsAddress(image->imageHeader, image->slide, address);
 }
 
 // 共享缓存镜像永不卸载，可直接读取其内存符号表；不经过 dlopen/dlclose 和 dyld 全局锁。

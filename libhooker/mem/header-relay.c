@@ -1,6 +1,5 @@
 // 仅供短函数及特殊前缀兼容；近页不可用时检查目标 __TEXT 的头部零填充。
 #include "header-relay.h"
-#include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach-o/loader.h>
@@ -156,10 +155,11 @@ static bool LHRelayMetadataOutside(const struct load_command *command, uint64_t 
 }
 
 // 有界校验加载命令，并用段内偏移计算运行时范围，兼容共享缓存非零 fileoff。
-static bool LHFindHeaderPadding(uintptr_t target, struct LHHeaderRelay *relay, uintptr_t *lower, uintptr_t *upper) {
-    Dl_info info = {0};
-    if (!dladdr((const void *)target, &info) || !info.dli_fbase) return false;
-    relay->headerAddress = (uintptr_t)info.dli_fbase;
+// 镜像头由调用者在事务锁外向 dyld 查得；这里只经内核有界读取核对它确实是包含目标的 Mach-O。
+static bool LHFindHeaderPadding(uintptr_t target, uintptr_t imageHeader, struct LHHeaderRelay *relay,
+        uintptr_t *lower, uintptr_t *upper) {
+    if (!imageHeader || imageHeader > target) return false;
+    relay->headerAddress = imageHeader;
     if (!LHReadBytes(relay->headerAddress, &relay->header, sizeof(relay->header)) ||
             relay->header.magic != MH_MAGIC_64 || relay->header.cputype != CPU_TYPE_ARM64 ||
             (relay->header.filetype != MH_DYLIB && relay->header.filetype != MH_EXECUTE && relay->header.filetype != MH_BUNDLE) ||
@@ -245,14 +245,14 @@ static bool LHRelayReserved(uintptr_t address, size_t size) {
 }
 
 // 只返回完整零填充、同页 RX 且从目标可达的槽位，不在这里改写任何映射。
-struct LHHeaderRelay *LHPrepareHeaderRelay(uintptr_t target, size_t size, uintptr_t *address) {
+struct LHHeaderRelay *LHPrepareHeaderRelay(uintptr_t target, uintptr_t imageHeader, size_t size, uintptr_t *address) {
     if (address) *address = 0;
     if (!address || !target || (target & 3) || size < 16 || (size & 3) ||
             size > LH_MAX_RELAY_BYTES || !LHRelayIsRX(target, sizeof(uint32_t))) return NULL;
     struct LHHeaderRelay *relay = calloc(1, sizeof(*relay));
     if (!relay) return NULL;
     uintptr_t lower, upper;
-    if (!LHFindHeaderPadding(target, relay, &lower, &upper) || lower > UINTPTR_MAX - 7) goto failure;
+    if (!LHFindHeaderPadding(target, imageHeader, relay, &lower, &upper) || lower > UINTPTR_MAX - 7) goto failure;
     uint8_t bytes[LH_MAX_RELAY_BYTES];
     for (uintptr_t candidate = (lower + 7) & ~(uintptr_t)7; candidate < upper && size <= upper - candidate; candidate += 8) {
         if (!LHRelayReachable(target, candidate) || LHRelayReserved(candidate, size) || !LHRelayIsRX(candidate, size)) continue;
@@ -285,16 +285,24 @@ void LHCancelHeaderRelay(struct LHHeaderRelay *relay) {
     free(relay);
 }
 
+// 暂停区内的逐字节比较，不依赖 libc 的 memcmp 是否已完成首次绑定。
+static bool LHRelayBytesEqual(const void *left, const void *right, size_t size) {
+    const volatile uint8_t *a = left, *b = right;
+    for (size_t i = 0; i < size; i++) if (a[i] != b[i]) return false;
+    return true;
+}
+
 // 使用固定栈缓冲校验实际头部和加载命令，暂停期间不分配内存或调用 dyld。
 static bool LHRelayImageUnchanged(const struct LHHeaderRelay *relay) {
     struct mach_header_64 header;
-    if (!LHReadBytes(relay->headerAddress, &header, sizeof(header)) || memcmp(&header, &relay->header, sizeof(header))) return false;
+    if (!LHReadBytes(relay->headerAddress, &header, sizeof(header)) ||
+            !LHRelayBytesEqual(&header, &relay->header, sizeof(header))) return false;
     uint8_t bytes[1024];
     for (size_t offset = 0; offset < header.sizeofcmds;) {
         size_t amount = header.sizeofcmds - offset;
         if (amount > sizeof(bytes)) amount = sizeof(bytes);
         if (!LHReadBytes(relay->headerAddress + sizeof(header) + offset, bytes, amount) ||
-                memcmp(bytes, relay->commands + offset, amount)) return false;
+                !LHRelayBytesEqual(bytes, relay->commands + offset, amount)) return false;
         offset += amount;
     }
     return true;
