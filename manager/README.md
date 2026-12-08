@@ -47,7 +47,7 @@ userspace reboot. Running processes do not reload these settings live.
 
 ### Changes in 1.5.6
 
-- Align the app page header icon with the rounded groups; remove the extra gap above the first section in the app and daemon lists.
+- Redesign: gradient hero with the libhooker icon, two toggle tiles, brand-purple squircle icons, capsule status chips, segmented Customized/All lists with per-row status, centered app header, Dynamic Type fonts, no duplicate large title on the home page.
 
 ### Changes in 1.5.5
 

@@ -94,3 +94,9 @@
 "Custom · Deny" = "自定义 · 禁止";
 "Inherited" = "继承默认";
 "Tweaks · %d/%d selected" = "插件 · 已选 %d/%d";
+
+"More" = "更多";
+"All Processes" = "所有进程";
+"Webpage Tweaks" = "网页插件";
+"Customized Only" = "已自定义";
+"%d tweaks off" = "%d 个插件关";

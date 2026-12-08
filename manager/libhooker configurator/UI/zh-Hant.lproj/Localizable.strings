@@ -55,3 +55,9 @@
 "Custom · Deny" = "自訂 · 禁止";
 "Inherited" = "繼承預設";
 "Tweaks · %d/%d selected" = "插件 · 已選 %d/%d";
+
+"More" = "更多";
+"All Processes" = "所有進程";
+"Webpage Tweaks" = "網頁插件";
+"Customized Only" = "已自訂";
+"%d tweaks off" = "%d 個插件關";

@@ -28,7 +28,7 @@ class ConfigViewController: UITableViewController {
     private var lastCompletedRefresh: TimeInterval = 0
     private var foregroundObserver: NSObjectProtocol?
     private let scanQueue = DispatchQueue(label: "libhooker.tweak-list", qos: .userInitiated)
-    private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 104))
+    private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 196))
 
     deinit {
         if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
@@ -49,6 +49,8 @@ class ConfigViewController: UITableViewController {
                                                                action: #selector(useInheritedConfiguration))
         }
         if launchService != nil {
+            // 1.5.6：头部居中显示大图标和名称，顶栏不再重复标题。
+            navigationItem.title = nil
             tableView.tableHeaderView = headerView
             updateHeader()
         }
@@ -98,11 +100,11 @@ class ConfigViewController: UITableViewController {
         if !enableTweaks {
             text = String(localizationKey: "Tweaks Off"); color = .systemRed
         } else if customConfig {
-            text = String(localizationKey: allowDeny == 0 ? "Custom · Allow" : "Custom · Deny"); color = .systemIndigo
+            text = String(localizationKey: allowDeny == 0 ? "Custom · Allow" : "Custom · Deny"); color = .lhAccent
         } else if service.bundle.isEmpty && service.path.isEmpty {
             text = String(localizationKey: "Default Configuration"); color = .systemGray
         } else if ConfigSummary.isCustomized(service) {
-            text = String(localizationKey: "Customized"); color = .systemBlue
+            text = String(localizationKey: "Customized"); color = .lhAccent
         } else {
             text = String(localizationKey: "Inherited"); color = .systemGray
         }

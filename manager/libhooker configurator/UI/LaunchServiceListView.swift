@@ -27,7 +27,13 @@ class LaunchServiceListView: BaseTableViewController {
     private var visibleServices: [LaunchService] = []
     private var customizedServices: [LaunchService] = []
     private var otherServices: [LaunchService] = []
-    private var sectionLists: [[LaunchService]] { customizedServices.isEmpty ? [otherServices] : [customizedServices, otherServices] }
+    // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
+    private let segment = UISegmentedControl(items: ["", ""])
+    private var showCustomized = true
+    private var sectionLists: [[LaunchService]] {
+        if customizedServices.isEmpty || !showCustomized { return [visibleServices] }
+        return [customizedServices]
+    }
     private var listStatus: String?
     private let searchController = UISearchController()
     private var foregroundObserver: NSObjectProtocol?
@@ -65,8 +71,9 @@ class LaunchServiceListView: BaseTableViewController {
         super.viewDidLoad()
         title = String(localizationKey: serviceFilter == .apps ? "Applications" : "Daemons")
         navigationItem.largeTitleDisplayMode = .never
-        // 分组表格没有表头时系统会补一段默认留白，放一个极矮的表头去掉它。
-        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNonzeroMagnitude))
+        segment.selectedSegmentIndex = 0
+        segment.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+        updateSegmentHeader()
         searchController.loadViewIfNeeded()
         searchController.searchResultsUpdater = self
         searchController.obscuresBackgroundDuringPresentation = false
@@ -111,7 +118,15 @@ class LaunchServiceListView: BaseTableViewController {
         cell.detailTextLabel?.text = service.bundle.isEmpty ? service.path : service.bundle
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
-        cell.accessoryType = .disclosureIndicator
+        cell.textLabel?.font = LHFont.scaled(17, .medium)
+        cell.detailTextLabel?.font = LHFont.footnote()
+        if let chip = StatusChip.make(for: service) {
+            cell.accessoryView = chip
+            cell.accessoryType = .none
+        } else {
+            cell.accessoryView = nil
+            cell.accessoryType = .disclosureIndicator
+        }
         if serviceFilter == .apps {
             let placeholder = SettingsIcon.make(["app.fill", "square.fill"], color: .systemGray3Compat)
             cell.imageView?.image = AppIconLoader.cached(service.bundle) ?? placeholder
@@ -130,10 +145,40 @@ class LaunchServiceListView: BaseTableViewController {
         return cell
     }
 
-    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard !customizedServices.isEmpty else { return nil }
-        return String(localizationKey: section == 0 ? "Customized" : "All")
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { nil }
+
+    @objc private func segmentChanged() {
+        Haptics.selection()
+        showCustomized = segment.selectedSegmentIndex == 0
+        tableView.reloadData()
     }
+
+    /// 有自定义项时显示分段控件（带数量），没有时去掉表头留白直接列出全部。
+    private func updateSegmentHeader() {
+        guard !customizedServices.isEmpty else {
+            if !(tableView.tableHeaderView is SpacerHeader) {
+                tableView.tableHeaderView = SpacerHeader(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNonzeroMagnitude))
+            }
+            return
+        }
+        segment.setTitle(String(localizationKey: "Customized Only") + " \(customizedServices.count)", forSegmentAt: 0)
+        segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
+        if tableView.tableHeaderView?.subviews.first !== segment {
+            let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 48))
+            segment.translatesAutoresizingMaskIntoConstraints = false
+            header.addSubview(segment)
+            NSLayoutConstraint.activate([
+                segment.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
+                segment.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+                segment.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
+                segment.heightAnchor.constraint(equalToConstant: 32)
+            ])
+            header.preservesSuperviewLayoutMargins = true
+            tableView.tableHeaderView = header
+        }
+    }
+
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { 8 }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == sectionLists.count - 1 ? listStatus : nil
@@ -143,11 +188,6 @@ class LaunchServiceListView: BaseTableViewController {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
     }
 
-    // 分组样式下第一个分区默认顶部留白偏大（搜索栏下空一大截），收紧到与系统设置相近。
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        if section == 0 { return customizedServices.isEmpty ? 12 : 36 }
-        return UITableView.automaticDimension
-    }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
@@ -301,6 +341,7 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
         }
         customizedServices = visibleServices.filter(ConfigSummary.isCustomized)
         otherServices = visibleServices.filter { !ConfigSummary.isCustomized($0) }
+        updateSegmentHeader()
         updateEmptyState(searching: !text.isEmpty)
         tableView.reloadData()
     }
@@ -354,5 +395,27 @@ final class EmptyStateView: UIView {
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 32),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -32)
         ])
+    }
+}
+
+final class SpacerHeader: UIView {}
+
+/// 列表行右侧状态徽章：插件已关闭（红）/ 已自定义（品牌紫）。胶囊形。
+enum StatusChip {
+    static func make(for service: LaunchService) -> UIView? {
+        guard ConfigSummary.isCustomized(service) else { return nil }
+        let off = ConfigSummary.record(for: service)?["enableTweaks"] as? Bool == false
+        let label = PaddedLabel()
+        label.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+        label.font = LHFont.scaled(12, .semibold, style: .caption1)
+        label.text = String(localizationKey: off ? "Tweaks Off" : "Customized")
+        let color: UIColor = off ? .systemRed : .lhAccent
+        label.textColor = color
+        label.backgroundColor = color.withAlphaComponent(0.16)
+        label.sizeToFit()
+        label.frame.size = label.intrinsicContentSize
+        label.layer.cornerRadius = label.frame.height / 2
+        label.layer.masksToBounds = true
+        return label
     }
 }

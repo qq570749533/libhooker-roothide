@@ -20,7 +20,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             "webProcessTweaks": true
         ])
         if #available(iOS 13.0, *) {
-            window?.tintColor = .systemIndigo
+            window?.tintColor = .lhAccent
         }
         return true
     }
