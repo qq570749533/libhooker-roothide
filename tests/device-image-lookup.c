@@ -15,7 +15,7 @@ typedef void *(*FindSymbol)(const void *, const char *);
 
 int main(int argc, char **argv) {
     if (argc != 2 || argv[1][0] != '/') {
-        fprintf(stderr, "Usage: %s /absolute/path/to/libjoker.dylib\n", argv[0]);
+        fprintf(stderr, "Usage: %s /absolute/path/to/libdoimty.dylib\n", argv[0]);
         return 2;
     }
     // This process owns both handles throughout the lookup. Do not load the

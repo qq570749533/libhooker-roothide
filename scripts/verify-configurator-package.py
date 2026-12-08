@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='verify-configurator-',dir='worker') as 
     assert re.findall(r'min-OS:\s+(\S+)',commands)==['15.0']
     dependencies=subprocess.check_output(['xcrun','dyld_info','-linked_dylibs',str(binary)],text=True)
     assert '@loader_path/.jbroot/usr/lib/libroothide.dylib' in dependencies
-    assert 'libjoker.dylib' not in dependencies and 'libellekit.dylib' not in dependencies
+    assert 'libdoimty.dylib' not in dependencies and 'libellekit.dylib' not in dependencies
     assert not (app/'giveMeRoot').exists()
     entitlements=subprocess.check_output(['ldid','-e',str(binary)])
     entitlement_data=plistlib.loads(entitlements)

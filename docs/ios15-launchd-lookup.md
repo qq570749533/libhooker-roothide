@@ -17,7 +17,7 @@ Offline disassembly of Dopamine build `c2b9cfe` gives the following arm64e addre
 | Assertion string | `IOSurfaceImage != NULL` |
 | Source location supplied to assert | `launchd.m:160` |
 
-This is the first image lookup assertion. The failing call has not yet reached `MSFindSymbol`, `IOServiceOpen` or `IOServiceClose`. The binary has a normal `LC_LOAD_DYLIB` dependency on IOSurface and a weak framework dependency on CydiaSubstrate. IOSurface and libjoker are also present in the crash report's image list.
+This is the first image lookup assertion. The failing call has not yet reached `MSFindSymbol`, `IOServiceOpen` or `IOServiceClose`. The binary has a normal `LC_LOAD_DYLIB` dependency on IOSurface and a weak framework dependency on CydiaSubstrate. IOSurface and libdoimty are also present in the crash report's image list.
 
 The crash report does not record the dylib UUID or the `dlopen` error string, so address/source agreement is strong evidence of the installed build, not an independent identity proof. It does establish which assertion this matching build reaches. ResetCounter records a reset and is not a kernel-panic cause report.
 
@@ -44,7 +44,7 @@ bash scripts/build-device-image-lookup.sh
 The result is `worker/lh-image-probe`, with arm64 and arm64e slices. It is separate from the deb and is not installed or executed automatically. In a normal shell process, pass an absolute path to the engine library you want to examine:
 
 ```sh
-/path/to/lh-image-probe /absolute/path/to/libjoker.dylib
+/path/to/lh-image-probe /absolute/path/to/libdoimty.dylib
 ```
 
 It loads IOSurface and the engine into its own process, prints the filesystem lookup, loaded-image header and the two private-symbol lookup results, then closes the handles. It does not load the injector/safe-mode library, install hooks, dereference or modify the returned globals, call IOServiceOpen/Close, touch launchd, or request a reboot. Loading a library still executes its constructors; use it only with the intended engine, not arbitrary dylibs. A successful probe establishes image/symbol behavior in that process, not complete injection or launchd validation.

@@ -7,10 +7,10 @@ override THEOS_LIBRARY_PATH := $(CURDIR)/worker/link-libraries
 include $(THEOS)/makefiles/common.mk
 
 # 引擎名称同时用于编译目标、加载器依赖和包内兼容链接。
-LH_ENGINE_NAME ?= libjoker
-ifneq ($(LH_ENGINE_NAME),libjoker)
+LH_ENGINE_NAME ?= libdoimty
+ifneq ($(LH_ENGINE_NAME),libdoimty)
 ifneq ($(LH_ENGINE_NAME),libhooker)
-$(error LH_ENGINE_NAME must be libjoker or libhooker)
+$(error LH_ENGINE_NAME must be libdoimty or libhooker)
 endif
 endif
 LIBRARY_NAME = $(LH_ENGINE_NAME) libinjector MobileSafety
@@ -47,7 +47,7 @@ after-stage::
 		test -f "$(THEOS_STAGING_DIR)/$$binary" && test ! -L "$(THEOS_STAGING_DIR)/$$binary" || exit 1; \
 	done
 	# 兼容入口随实际引擎名称变化，使用相对链接适配越狱根目录。
-	@set -e; for alias in libjoker libhooker libblackjack libsubstrate libellekit; do \
+	@set -e; for alias in libdoimty libhooker libblackjack libsubstrate libellekit; do \
 		if [ "$$alias" != "$(LH_ENGINE_NAME)" ]; then \
 			ln -s "$(LH_ENGINE_NAME).dylib" "$(THEOS_STAGING_DIR)/usr/lib/$$alias.dylib"; \
 		fi; \

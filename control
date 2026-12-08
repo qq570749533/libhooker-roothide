@@ -3,13 +3,13 @@ Name: libhooker
 Version: 1.6.9-28
 Architecture: iphoneos-arm64e
 Description: libhooker engine, tweak loader and safe mode for iOS 15+ roothide
-Maintainer: libhooker roothide port contributors
-Author: CoolStar and contributors
+Maintainer: Doimty
+Author: CoolStar (libhooker), Doimty (roothide port)
 Section: Tweak Injection
 Priority: optional
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide
 Conflicts: ellekit, mobilesubstrate, com.ex.substitute, science.xnu.substitute, com.saurik.substrate.safemode
 Replaces: ellekit, mobilesubstrate, com.ex.libsubstitute
 Provides: ellekit (= 1.2-3), mobilesubstrate (= 99)
-Icon: https://apt.002599.xyz/web/icon/org.coolstar.libhooker.png
-SileoDepiction: https://apt.002599.xyz/web/org.coolstar.libhooker
+Icon: https://doimty.github.io/icons/org.coolstar.libhooker.png
+Depiction: https://doimty.github.io/depictions/org.coolstar.libhooker/

@@ -8,7 +8,7 @@ make do
 
 默认构建发行版，包含 `arm64` 和 `arm64e`，最低系统版本由 `build-config.mk` 指定。通过 SSH 别名 `15` 安装，可用 `make do THEOS_DEVICE_IP=<地址或别名>` 指定设备。只打包用 `make package`，清理用 `make clean`，产物位于 `packages/`。
 
-默认引擎为 `libjoker.dylib`，兼容入口链接到同一引擎。使用 `./mybuild.sh 1` 构建并安装默认引擎，或使用 `./mybuild.sh 2` 仅构建打包 `libhooker.dylib`，不安装到设备；脚本会先清理旧产物。安装后从 bootstrap／越狱工具重启用户空间，使已有进程载入新版。
+默认引擎为 `libdoimty.dylib`，兼容入口链接到同一引擎。使用 `./mybuild.sh 1` 构建并安装默认引擎，或使用 `./mybuild.sh 2` 仅构建打包 `libhooker.dylib`，不安装到设备；脚本会先清理旧产物。安装后从 bootstrap／越狱工具重启用户空间，使已有进程载入新版。
 
 内存后端优先使用 bootstrap 提供的完整 `substrate_vm_protect`／`substrate_hook_memory` 接口。Dopamine 2.4.9.x 缺少这两个导出时，使用基于进程调试权限的本地 COW 后端；写入器在独立执行页中恢复目标页权限，支持修改补丁器自身所在页。
 
@@ -21,7 +21,7 @@ make do
 ```sh
 bash manager/tests/run.sh
 make -C manager -f build-roothide.mk package
-python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.5.1_iphoneos-arm64e.deb
+python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.5.2_iphoneos-arm64e.deb
 ```
 
 附加包输出位于 `manager/packages/`，不与引擎合包。设置自动保存，在目标进程下次启动时生效；管理器不会自动触发重启，也不安装旧的提权助手。App 使用 Xcode 自带 iOS SDK 并部署到15.0，底层引擎继续使用 `build-config.mk` 固定的 Theos SDK。配置协议和验证范围见 [集成说明](docs/configurator-roothide.md)。

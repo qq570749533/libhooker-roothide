@@ -91,7 +91,7 @@ class IOS15Packaging(unittest.TestCase):
                 self.assertTrue(link.is_symlink(), str(link))
                 self.assertEqual(os.readlink(link), "libhooker/libinjector.dylib")
                 self.assertEqual(link.resolve(strict=True), injector.resolve(strict=True))
-            for name in ("libjoker", "libhooker", "libblackjack", "libsubstrate", "libellekit"):
+            for name in ("libdoimty", "libhooker", "libblackjack", "libsubstrate", "libellekit"):
                 if name != engine:
                     link = library / f"{name}.dylib"
                     self.assertEqual(os.readlink(link), f"{engine}.dylib")
@@ -108,8 +108,8 @@ class IOS15Packaging(unittest.TestCase):
                     self.assertFalse(os.path.isabs(os.readlink(path)), str(path))
                     self.assertTrue(path.resolve(strict=True).is_relative_to(resolved_stage))
 
-    def test_libjoker_real_stage(self):
-        self.check_stage("libjoker")
+    def test_libdoimty_real_stage(self):
+        self.check_stage("libdoimty")
 
     def test_libhooker_real_stage(self):
         self.check_stage("libhooker")

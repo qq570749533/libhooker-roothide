@@ -45,6 +45,10 @@ commands for respring, ldrestart, or userspace reboot. The Apply dialog instruct
 the user to restart the target app or respring SpringBoard. Use Dopamine for a
 userspace reboot. Running processes do not reload these settings live.
 
+### Changes in 1.5.2
+
+- Package maintainer and author list Doimty as the roothide port maintainer; icon and depiction point to doimty.github.io. No code changes.
+
 ### Changes in 1.5.1
 
 - Package name is plain `libhooker Configurator`; no code changes from 1.5.
@@ -91,7 +95,7 @@ Xcode project. It calls the actual `jbroot` / `rootfs` APIs from
 Default outputs:
 
 - App: `.build/roothide/Build/Products/Release-iphoneos/libhooker.app`.
-- Package: `packages/org.coolstar.libhooker-configurator_1.5.1_iphoneos-arm64e.deb`.
+- Package: `packages/org.coolstar.libhooker-configurator_1.5.2_iphoneos-arm64e.deb`.
 - Package app payload: `/Applications/libhooker.app`, signed by `ldid` with
   [Entitlements-roothide.plist](Entitlements-roothide.plist). `IsTweakManager` is
   set on the packaged app. No helper, setuid file, or maintainer script is added.

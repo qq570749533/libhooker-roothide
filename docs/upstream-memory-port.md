@@ -68,7 +68,7 @@ CI 安装固定版本的 Unicorn 并运行上述宿主测试，另外构建并�
 [compat 工具](../tests/device-roothide-compat.c)在自身进程中加载指定引擎，测试 Mach-O 同页函数与共享缓存 XPC 接收 Hook/original/reply。[rollback 工具](../tests/device-rollback.c)新增 `legacy-self-page` 原样重写案例，并允许在缺失服务时用真实本地后端执行已有故障矩阵。
 
 ```sh
-DeviceCompat-arm64e /absolute/path/to/libjoker.dylib
+DeviceCompat-arm64e /absolute/path/to/libdoimty.dylib
 DeviceRollback-arm64e --case legacy-self-page
 DeviceRollback-arm64e --list
 ```

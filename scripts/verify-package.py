@@ -11,11 +11,11 @@ import tarfile
 import tempfile
 
 if len(sys.argv) not in (2, 3):
-    raise SystemExit(f"Usage: {sys.argv[0]} package.deb [libjoker|libhooker]")
-engine_name = sys.argv[2] if len(sys.argv) == 3 else "libjoker"
-if engine_name not in ("libjoker", "libhooker"):
-    raise SystemExit("Engine must be libjoker or libhooker")
-alias_name = "libhooker" if engine_name == "libjoker" else "libjoker"
+    raise SystemExit(f"Usage: {sys.argv[0]} package.deb [libdoimty|libhooker]")
+engine_name = sys.argv[2] if len(sys.argv) == 3 else "libdoimty"
+if engine_name not in ("libdoimty", "libhooker"):
+    raise SystemExit("Engine must be libdoimty or libhooker")
+alias_name = "libhooker" if engine_name == "libdoimty" else "libdoimty"
 package = Path(sys.argv[1]).resolve()
 dpkg = shutil.which("dpkg-deb")
 if not dpkg:
@@ -52,7 +52,7 @@ with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as dire
         link = root / "usr/lib" / name
         assert link.is_symlink() and os.readlink(link) == "libhooker/libinjector.dylib", name
         assert link.resolve() == injector, name
-    assert not (root / "usr/lib/libjoker.a").exists() and not (root / "usr/lib/libhooker.a").exists()
+    assert not (root / "usr/lib/libdoimty.a").exists() and not (root / "usr/lib/libhooker.a").exists()
     for name in (f"{engine_name}.dylib", "libhooker/libinjector.dylib", "libhooker/MobileSafety.dylib"):
         binary = root / "usr/lib" / name
         architectures = subprocess.check_output(["xcrun", "lipo", "-archs", str(binary)], text=True)
@@ -66,7 +66,8 @@ with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as dire
     assert ids == [identity, identity], ids
     dependencies = subprocess.check_output(["xcrun", "dyld_info", "-linked_dylibs",
         str(root / "usr/lib/libhooker/libinjector.dylib")], text=True)
-    assert dependencies.count(identity) == 2 and f"/{alias_name}.dylib" not in dependencies
+    # 加载器不能强制载入 Hook 引擎；引擎只随链接它的插件按需加载，和 ElleKit 一致。
+    assert identity not in dependencies and f"/{alias_name}.dylib" not in dependencies
     required = ("LHHookFunctions", "LHPatchMemory", "LHExecMemory", "LHOpenImage", "LHFindSymbols", "LHCloseImage",
                 "LHWriteMemory", "LHVersion", "LHStrError",
                 "LBHookMessage", "MSHookFunction", "MSHookMessageEx", "MSGetImageByName", "MSFindSymbol",
@@ -96,4 +97,4 @@ with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as dire
         payload_files = {Path(member.name).as_posix() for member in archive.getmembers()
                          if member.isfile() or member.islnk()}
     assert payload_files == runtime_files | document_files, payload_files
-print(f"PASS package metadata, runtime-only payload, {engine_name} identity, injector dependencies, aliases, architectures and exports")
+print(f"PASS package metadata, runtime-only payload, {engine_name} identity, injector does not preload the engine, aliases, architectures and exports")

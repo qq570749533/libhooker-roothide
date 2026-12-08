@@ -7,7 +7,7 @@ THEOS="$(cd "$THEOS" && pwd)"
 sdk="${LHC_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
 derived="${LHC_BUILD_DIR:-$root/.build/roothide}"
 output="${LHC_OUTPUT_DIR:-$root/packages}"
-version="${LHC_PACKAGE_VERSION:-1.5.1}"
+version="${LHC_PACKAGE_VERSION:-1.5.2}"
 package=org.coolstar.libhooker-configurator
 
 for tool in xcodebuild xcrun ldid dpkg-deb; do
@@ -66,8 +66,8 @@ Version: $version
 Architecture: iphoneos-arm64e
 Priority: optional
 Section: Tweaks
-Maintainer: RootHide addon maintainers
-Author: CoolStar
+Maintainer: Doimty
+Author: CoolStar (libhooker Configurator), Doimty (roothide port)
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-23)
 Description: Optional process and tweak configuration for libhooker on RootHide Procursus.
  This product includes software developed by CoolStar.

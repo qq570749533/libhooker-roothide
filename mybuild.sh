@@ -4,18 +4,18 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 if (( $# > 1 )); then
-    echo "用法：$0 [1|2]（默认 1：构建并安装 libjoker.dylib；2：仅构建打包 libhooker.dylib）" >&2
+    echo "用法：$0 [1|2]（默认 1：构建并安装 libdoimty.dylib；2：仅构建打包 libhooker.dylib）" >&2
     exit 2
 fi
 case "${1:-1}" in
-    1) engine=libjoker; target=do ;;
+    1) engine=libdoimty; target=do ;;
     2) engine=libhooker; target=package ;;
     -h|--help)
-        echo "用法：$0 [1|2]（默认 1：构建并安装 libjoker.dylib；2：仅构建打包 libhooker.dylib）"
+        echo "用法：$0 [1|2]（默认 1：构建并安装 libdoimty.dylib；2：仅构建打包 libhooker.dylib）"
         exit 0
         ;;
     *)
-        echo "用法：$0 [1|2]（默认 1：构建并安装 libjoker.dylib；2：仅构建打包 libhooker.dylib）" >&2
+        echo "用法：$0 [1|2]（默认 1：构建并安装 libdoimty.dylib；2：仅构建打包 libhooker.dylib）" >&2
         exit 2
         ;;
 esac

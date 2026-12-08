@@ -50,7 +50,7 @@ These are separate from proving this friend's black-screen cause. They are NOT s
 
 ## Interpreting the injected-library screenshot
 
-Configurator's disable setting gates the plugin scan after RootHide infrastructure and the engine may already be loaded. It cannot unload systemhook, roothideinit, libroothide, forkfix, roothidepatch or libjoker from a running process.
+Configurator's disable setting gates the plugin scan after RootHide infrastructure and the engine may already be loaded. It cannot unload systemhook, roothideinit, libroothide, forkfix, roothidepatch or libdoimty from a running process.
 
 Dopamine's RootHide blacklist is evaluated earlier at process spawn and can select a separate non-injection path. This fork's optional executable whitelist can alter blacklist precedence (`libroothider/src/blacklist.m`); a GUI cannot promise isolation by changing only the Configurator plist. Any integration with RootHide app isolation must be a separate explicit feature with fresh-process verification. No library enumeration is falsified by this patch.
 
