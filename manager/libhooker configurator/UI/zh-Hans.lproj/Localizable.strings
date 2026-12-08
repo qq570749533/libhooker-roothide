@@ -51,10 +51,10 @@
 "Use Inherited Configuration" = "恢复默认规则";
 "Remove this process override and use the next matching path or default record." = "移除此进程的独立规则，恢复使用继承的规则。";
 "Custom Tweak Selection" = "自定义插件";
-"Allow (0)" = "允许";
-"Deny (1)" = "禁止";
+"Allow (0)" = "只加载勾选的";
+"Deny (1)" = "屏蔽勾选的";
 "Disabling tweaks skips all tweaks in this process. A process override replaces the whole record: bundle, then executable path, then default, then built-in settings. Restart the target app or respring SpringBoard to apply changes." = "关闭后，此进程将不加载插件。重新打开应用后生效；SpringBoard 需要重载。";
-"With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes." = "允许：仅加载选中的插件。禁止：不加载选中的插件。关闭自定义时，按插件默认适用范围加载。";
+"With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes." = "只加载勾选的：只有勾选的插件会加载，全不勾就不加载任何插件。屏蔽勾选的：勾选的插件不加载，其余照常。关闭自选时，按插件自带的作用范围加载。";
 "No tweak dylibs were found. An empty Allow list permits no tweaks." = "未找到插件。允许列表为空时，不加载任何插件。";
 "Could not read the installed tweak list:" = "无法读取插件列表：";
 "Settings are saved when edited. Restart the target app to apply them. For SpringBoard, respring. For a userspace reboot, use Dopamine. Running processes do not reload these settings live." = "设置已自动保存。重新打开目标应用，或在 Dopamine 中重载 SpringBoard / 重启用户空间后生效。";
@@ -80,3 +80,13 @@
 "No configurable daemons were found." = "未找到可配置的守护进程。";
 "Some daemon plists could not be read or did not specify an absolute executable path:" = "部分守护进程 plist 无法读取，或未指定可执行文件的绝对路径，已跳过的文件数：";
 "No visible applications were found. The application list may be unavailable." = "未找到可见的应用程序。可能无法读取应用列表。";
+
+// Redesign 2026-12
+"Saved. Respring from Dopamine to apply." = "已保存，在 Dopamine 中注销后生效";
+"Saved. Respring or reboot userspace from Dopamine to apply." = "已保存，在 Dopamine 中注销或重启用户空间后生效";
+"Saved. Restart %@ to apply." = "已保存，重启「%@」后生效";
+"Got It" = "知道了";
+"Processes without their own settings" = "未单独设置的进程都用这里";
+"Injecting tweaks" = "插件注入中";
+"Tweaks paused" = "插件已暂停";
+"Changes pending restart" = "有改动待生效";

@@ -108,7 +108,7 @@ visible_keys = set(re.findall(r'String\(localizationKey: "([^"\\]+)"\)', selecte
 for key in visible_keys:
     assert key in english, f"Missing English help: {key}"
     assert key in chinese, f"Missing Simplified Chinese help: {key}"
-assert chinese["Allow (0)"] == "允许" and chinese["Deny (1)"] == "禁止"
+assert chinese["Allow (0)"] == "只加载勾选的" and chinese["Deny (1)"] == "屏蔽勾选的"
 for path in [APP / "Info.plist", ROOT / "Entitlements.plist", ROOT / "Entitlements-roothide.plist"]:
     with path.open("rb") as handle:
         assert isinstance(plistlib.load(handle), dict)
