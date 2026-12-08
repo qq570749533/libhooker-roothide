@@ -18,15 +18,10 @@ class ThemeManager {
         }
     }
     
+    // 1.5.5 起改用系统语义色：分组单元格背景随深浅色自动适配。
     static var backgroundColour: UIColor {
         if #available(iOS 13.0, *) {
-            return UIColor(dynamicProvider: { traitCollection in
-                if traitCollection.userInterfaceStyle == .dark {
-                    return .systemGray6
-                } else {
-                    return .white
-                }
-            })
+            return .secondarySystemGroupedBackground
         } else {
             return .white
         }

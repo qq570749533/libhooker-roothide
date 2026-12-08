@@ -36,6 +36,7 @@ class SettingsSwitchTableViewCell: UITableViewCell {
     }
     
     @objc private func didChange(sender: UISwitch!) {
+        Haptics.selection()
         if let key = defaultKey {
             LHUserDefaults.standard.set(sender.isOn, forKey: key)
             if LHUserDefaults.standard.synchronize() {
@@ -149,6 +150,7 @@ class ConfigSwitch: UITableViewCell {
     }
     
     @objc private func didChange(sender: UISwitch!) {
+        Haptics.selection()
         guard let saveFunc = saveFunc else { return }
         saveFunc(sender.isOn)
     }
@@ -183,6 +185,7 @@ class SegmentedCell: UITableViewCell {
     }
     
     @objc private func didChange(sender: UISegmentedControl!) {
+        Haptics.selection()
         guard let saveFunc = saveFunc else { return }
         saveFunc(sender.selectedSegmentIndex)
     }

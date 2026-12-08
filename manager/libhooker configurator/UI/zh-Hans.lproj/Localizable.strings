@@ -80,3 +80,17 @@
 "No configurable daemons were found." = "未找到可配置的守护进程。";
 "Some daemon plists could not be read or did not specify an absolute executable path:" = "部分守护进程 plist 无法读取，或未指定可执行文件的绝对路径，已跳过的文件数：";
 "No visible applications were found. The application list may be unavailable." = "未找到可见的应用程序。可能无法读取应用列表。";
+
+/* 1.5.5 redesign */
+"Injecting" = "正在注入";
+"Injection Off" = "注入已关闭";
+"Customized" = "已自定义";
+"%d customized" = "%d 个已自定义";
+"All" = "全部";
+"No Results" = "没有匹配的结果";
+"Nothing Found" = "没有找到进程";
+"Tweaks Off" = "插件已关闭";
+"Custom · Allow" = "自定义 · 允许";
+"Custom · Deny" = "自定义 · 禁止";
+"Inherited" = "继承默认";
+"Tweaks · %d/%d selected" = "插件 · 已选 %d/%d";

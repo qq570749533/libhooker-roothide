@@ -97,3 +97,17 @@
 "No configurable daemons were found." = "No configurable daemons were found.";
 "Some daemon plists could not be read or did not specify an absolute executable path:" = "Some daemon plists could not be read or did not specify an absolute executable path:";
 "No visible applications were found. The application list may be unavailable." = "No visible applications were found. The application list may be unavailable.";
+
+/* 1.5.5 redesign */
+"Injecting" = "Injecting";
+"Injection Off" = "Injection Off";
+"Customized" = "Customized";
+"%d customized" = "%d customized";
+"All" = "All";
+"No Results" = "No Results";
+"Nothing Found" = "Nothing Found";
+"Tweaks Off" = "Tweaks Off";
+"Custom · Allow" = "Custom · Allow";
+"Custom · Deny" = "Custom · Deny";
+"Inherited" = "Inherited";
+"Tweaks · %d/%d selected" = "Tweaks · %d/%d selected";

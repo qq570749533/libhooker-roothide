@@ -25,6 +25,9 @@ class LaunchServiceListView: BaseTableViewController {
     public var serviceFilter: LaunchServiceFilter?
     private var services: [LaunchService] = []
     private var visibleServices: [LaunchService] = []
+    private var customizedServices: [LaunchService] = []
+    private var otherServices: [LaunchService] = []
+    private var sectionLists: [[LaunchService]] { customizedServices.isEmpty ? [otherServices] : [customizedServices, otherServices] }
     private var listStatus: String?
     private let searchController = UISearchController()
     private var foregroundObserver: NSObjectProtocol?
@@ -85,6 +88,7 @@ class LaunchServiceListView: BaseTableViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        if !services.isEmpty { updateSearchResults(for: searchController) }
         fetch()
     }
 
@@ -93,28 +97,56 @@ class LaunchServiceListView: BaseTableViewController {
         isVisible = false
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { visibleServices.count }
+    override func numberOfSections(in tableView: UITableView) -> Int { sectionLists.count }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { sectionLists[section].count }
+
+    private func service(at indexPath: IndexPath) -> LaunchService { sectionLists[indexPath.section][indexPath.row] }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = reusableCell(withStyle: .subtitle, reuseIdentifier: "ProcessCell")
-        let service = visibleServices[indexPath.row]
+        let service = self.service(at: indexPath)
         cell.textLabel?.text = service.name
         cell.detailTextLabel?.text = service.bundle.isEmpty ? service.path : service.bundle
         cell.textLabel?.textColor = ThemeManager.labelColour
-        cell.detailTextLabel?.textColor = ThemeManager.labelColour
+        cell.detailTextLabel?.textColor = .lhSecondaryLabel
         cell.accessoryType = .disclosureIndicator
+        if serviceFilter == .apps {
+            let placeholder = SettingsIcon.make(["app.fill", "square.fill"], color: .systemGray3Compat)
+            cell.imageView?.image = AppIconLoader.cached(service.bundle) ?? placeholder
+            if AppIconLoader.cached(service.bundle) == nil, !AppIconLoader.isMissing(service.bundle) {
+                let bundle = service.bundle
+                AppIconLoader.load(bundle) { [weak self, weak cell] image in
+                    guard let self = self, let cell = cell, image != nil,
+                          let path = self.tableView.indexPath(for: cell),
+                          self.service(at: path).bundle == bundle else { return }
+                    cell.imageView?.image = image
+                }
+            }
+        } else {
+            cell.imageView?.image = SettingsIcon.make(["gearshape.fill", "gear"], color: .systemOrange)
+        }
         return cell
     }
 
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { listStatus }
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard !customizedServices.isEmpty else { return nil }
+        return String(localizationKey: section == 0 ? "Customized" : "All")
+    }
+
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        section == sectionLists.count - 1 ? listStatus : nil
+    }
+
+    override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
+    }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         tableView.deselectRow(at: indexPath, animated: true)
         let controller: ConfigViewController
         if #available(iOS 13.0, *) { controller = ConfigViewController(style: .insetGrouped) }
         else { controller = ConfigViewController(style: .grouped) }
-        controller.launchService = visibleServices[indexPath.row]
+        controller.launchService = service(at: indexPath)
         navigationController?.pushViewController(controller, animated: true)
     }
 
@@ -259,6 +291,60 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
             $0.name.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
                 || $0.path.localizedCaseInsensitiveContains(text)
         }
+        customizedServices = visibleServices.filter(ConfigSummary.isCustomized)
+        otherServices = visibleServices.filter { !ConfigSummary.isCustomized($0) }
+        updateEmptyState(searching: !text.isEmpty)
         tableView.reloadData()
+    }
+
+    private func updateEmptyState(searching: Bool) {
+        guard visibleServices.isEmpty, !isFetching else {
+            tableView.backgroundView = nil
+            return
+        }
+        let symbol = searching ? "magnifyingglass" : "tray"
+        let title = String(localizationKey: searching ? "No Results" : "Nothing Found")
+        tableView.backgroundView = EmptyStateView(symbol: symbol, title: title)
+    }
+}
+
+extension UIColor {
+    static var systemGray3Compat: UIColor {
+        if #available(iOS 13.0, *) { return .systemGray3 }
+        return .lightGray
+    }
+}
+
+/// 列表为空或搜索无结果时的占位：大号符号 + 一行说明。
+final class EmptyStateView: UIView {
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    init(symbol: String, title: String) {
+        super.init(frame: .zero)
+        let label = UILabel()
+        label.text = title
+        label.font = .systemFont(ofSize: 17, weight: .semibold)
+        label.textColor = .lhSecondaryLabel
+        label.textAlignment = .center
+        label.numberOfLines = 0
+        let stack = UIStackView(arrangedSubviews: [label])
+        if #available(iOS 13.0, *) {
+            let image = UIImageView(image: UIImage(systemName: symbol,
+                                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 44, weight: .regular)))
+            image.tintColor = .systemGray3
+            image.contentMode = .scaleAspectFit
+            stack.insertArrangedSubview(image, at: 0)
+        }
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -40),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -32)
+        ])
     }
 }

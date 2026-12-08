@@ -28,6 +28,7 @@ class ConfigViewController: UITableViewController {
     private var lastCompletedRefresh: TimeInterval = 0
     private var foregroundObserver: NSObjectProtocol?
     private let scanQueue = DispatchQueue(label: "libhooker.tweak-list", qos: .userInitiated)
+    private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 104))
 
     deinit {
         if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
@@ -46,6 +47,10 @@ class ConfigViewController: UITableViewController {
             navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Inherit"),
                                                                style: .plain, target: self,
                                                                action: #selector(useInheritedConfiguration))
+        }
+        if launchService != nil {
+            tableView.tableHeaderView = headerView
+            updateHeader()
         }
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(fetchFromPull), for: .valueChanged)
@@ -83,6 +88,31 @@ class ConfigViewController: UITableViewController {
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         cell.isUserInteractionEnabled = preferencesReady && !loading
         cell.contentView.alpha = preferencesReady && !loading ? 1 : 0.5
+        RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
+    }
+
+    private func updateHeader() {
+        guard let service = launchService else { return }
+        let text: String
+        let color: UIColor
+        if !enableTweaks {
+            text = String(localizationKey: "Tweaks Off"); color = .systemRed
+        } else if customConfig {
+            text = String(localizationKey: allowDeny == 0 ? "Custom · Allow" : "Custom · Deny"); color = .systemIndigo
+        } else if service.bundle.isEmpty && service.path.isEmpty {
+            text = String(localizationKey: "Default Configuration"); color = .systemGray
+        } else if ConfigSummary.isCustomized(service) {
+            text = String(localizationKey: "Customized"); color = .systemBlue
+        } else {
+            text = String(localizationKey: "Inherited"); color = .systemGray
+        }
+        headerView.configure(service: service, badgeText: text, badgeColor: color)
+    }
+
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        guard section == 2, !tweaksList.isEmpty else { return nil }
+        let selected = tweaksList.filter { $0.state }.count
+        return String(format: String(localizationKey: "Tweaks · %d/%d selected"), selected, tweaksList.count)
     }
 
     @objc private func enablePressed(sender: UISwitch) {
@@ -118,6 +148,7 @@ class ConfigViewController: UITableViewController {
         if indexPath.section == 0 {
             let cell = SettingsSwitchTableViewCell()
             cell.textLabel?.text = String(localizationKey: "Enable Tweaks")
+            cell.imageView?.image = SettingsIcon.make(["bolt.fill"], color: .systemGreen)
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.backgroundColor = ThemeManager.backgroundColour
             cell.control.isOn = enableTweaks
@@ -128,6 +159,7 @@ class ConfigViewController: UITableViewController {
             if indexPath.row == 0 {
                 let cell = SettingsSwitchTableViewCell()
                 cell.textLabel?.text = String(localizationKey: "Custom Tweak Selection")
+                cell.imageView?.image = SettingsIcon.make(["checklist", "list.bullet"], color: .systemBlue)
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
                 cell.control.isOn = customConfig
@@ -147,7 +179,9 @@ class ConfigViewController: UITableViewController {
         }
         let cell = ConfigSwitch()
         let tweak = tweaksList[indexPath.row]
-        cell.textLabel?.text = tweak.name
+        cell.textLabel?.text = tweak.name.hasSuffix(".dylib") ? String(tweak.name.dropLast(6)) : tweak.name
+        cell.imageView?.image = SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"],
+                                                  color: tweak.state ? .systemPurple : .systemGray)
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.textLabel?.adjustsFontSizeToFitWidth = true
         cell.control.isOn = tweak.state
@@ -242,6 +276,7 @@ class ConfigViewController: UITableViewController {
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        if isViewLoaded { updateHeader() }
     }
 
     private func save() {
