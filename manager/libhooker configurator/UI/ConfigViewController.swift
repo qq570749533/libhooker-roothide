@@ -13,7 +13,7 @@ struct TweakConfig {
     var state: Bool
 }
 
-class ConfigViewController: BaseTableViewController {
+class ConfigViewController: UITableViewController {
     private var enableTweaks = true
     private var customConfig = false
     private var allowDeny = 1
@@ -80,12 +80,7 @@ class ConfigViewController: BaseTableViewController {
         }
     }
 
-    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        LHStyle.rowHeight
-    }
-
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        super.tableView(tableView, willDisplay: cell, forRowAt: indexPath)
         cell.isUserInteractionEnabled = preferencesReady && !loading
         cell.contentView.alpha = preferencesReady && !loading ? 1 : 0.5
     }
@@ -111,7 +106,7 @@ class ConfigViewController: BaseTableViewController {
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
             defaults.setProcessConfiguration(nil, bundle: service.bundle, path: service.path)
-            if defaults.synchronize() { PendingRestart.shared.note(service) } else { self.showPreferenceError() }
+            if !defaults.synchronize() { self.showPreferenceError() }
             self.applySnapshot()
             self.tableView.reloadData()
         })
@@ -123,8 +118,6 @@ class ConfigViewController: BaseTableViewController {
         if indexPath.section == 0 {
             let cell = SettingsSwitchTableViewCell()
             cell.textLabel?.text = String(localizationKey: "Enable Tweaks")
-            cell.textLabel?.font = LHStyle.titleFont()
-            cell.imageView?.image = LHStyle.icon("bolt.fill", color: .systemGreen)
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.backgroundColor = ThemeManager.backgroundColour
             cell.control.isOn = enableTweaks
@@ -135,8 +128,6 @@ class ConfigViewController: BaseTableViewController {
             if indexPath.row == 0 {
                 let cell = SettingsSwitchTableViewCell()
                 cell.textLabel?.text = String(localizationKey: "Custom Tweak Selection")
-                cell.textLabel?.font = LHStyle.titleFont()
-                cell.imageView?.image = LHStyle.icon("checklist", color: LHStyle.indigo)
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
                 cell.control.isOn = customConfig
@@ -156,10 +147,7 @@ class ConfigViewController: BaseTableViewController {
         }
         let cell = ConfigSwitch()
         let tweak = tweaksList[indexPath.row]
-        // 显示时去掉 .dylib，保存仍用完整文件名。
-        cell.textLabel?.text = tweak.name.hasSuffix(".dylib") ? String(tweak.name.dropLast(6)) : tweak.name
-        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .medium)
-        cell.imageView?.image = LHStyle.icon("puzzlepiece.extension.fill", color: Self.tweakColour(tweak.name))
+        cell.textLabel?.text = tweak.name
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.textLabel?.adjustsFontSizeToFitWidth = true
         cell.control.isOn = tweak.state
@@ -189,14 +177,6 @@ class ConfigViewController: BaseTableViewController {
             return tweaksList.isEmpty ? String(localizationKey: "No tweak dylibs were found. An empty Allow list permits no tweaks.") : nil
         default: return nil
         }
-    }
-
-    /// 按文件名稳定地挑一种系统色，让插件图标容易区分。
-    private static func tweakColour(_ name: String) -> UIColor {
-        let palette: [UIColor] = [.systemBlue, .systemGreen, .systemOrange, .systemPink,
-                                  .systemPurple, LHStyle.teal, .systemRed, LHStyle.indigo]
-        let hash = name.unicodeScalars.reduce(UInt32(5381)) { ($0 &* 33) &+ $1.value }
-        return palette[Int(hash % UInt32(palette.count))]
     }
 
     // 两路磁盘读取都离开主线程；仅在首次读取期间禁用编辑，之后反复进入不再重排导航栏。
@@ -272,7 +252,7 @@ class ConfigViewController: BaseTableViewController {
         record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
         let defaults = LHUserDefaults.standard
         defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
-        if defaults.synchronize() { PendingRestart.shared.note(service) } else { showPreferenceError() }
+        if !defaults.synchronize() { showPreferenceError() }
         applySnapshot() // No directory re-scan or second disk read after saving/resetting.
         tableView.reloadData()
     }

@@ -41,13 +41,3 @@
 "Compatibility Mode" = "選擇模式";
 "Enabling substrate compatibility may allow some poorly written / outdated tweaks to work. However, this will increase memory usage." = "啟用 Substrate 相容模式可能讓過時的插件正常運作，但會增加記憶體使用量。";
 "Tweak Compatibility" = "插件相容性";
-
-// Redesign 2026-12
-"Saved. Respring from Dopamine to apply." = "已儲存，在 Dopamine 中登出後生效";
-"Saved. Respring or reboot userspace from Dopamine to apply." = "已儲存，在 Dopamine 中登出或重啟使用者空間後生效";
-"Saved. Restart %@ to apply." = "已儲存，重啟「%@」後生效";
-"Got It" = "知道了";
-"Processes without their own settings" = "未單獨設定的程序都用這裡";
-"Injecting tweaks" = "外掛注入中";
-"Tweaks paused" = "外掛已暫停";
-"Changes pending restart" = "有變更待生效";
