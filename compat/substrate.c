@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
+#include <stdlib.h>
 
 // 仅返回已加载镜像的 Mach-O 头，不把私有句柄暴露给调用者。
 LIBHOOKER_EXPORT const void *MSGetImageByName(const char *path) {
@@ -20,24 +21,62 @@ LIBHOOKER_EXPORT const void *MSGetImageByName(const char *path) {
 // Mach-O 头没有独立的引用计数。
 LIBHOOKER_EXPORT void MSCloseImage(const void *image) { (void)image; }
 
+// 共享缓存的地址范围；镜像位于其中时永不卸载，可不经 dlopen 直接读取。
+// 该 SPI 不一定在 SDK 的 tbd 中，运行时解析一次；缺失时退回逐镜像持有引用的旧路径。
+typedef const void *(*LHSharedCacheRange)(size_t *length);
+static uintptr_t LHGetSharedCacheRange(size_t *length) {
+    static LHSharedCacheRange getRange;
+    static bool resolved;
+    if (!resolved) {
+        getRange = (LHSharedCacheRange)dlsym(RTLD_DEFAULT, "_dyld_get_shared_cache_range");
+        resolved = true;
+    }
+    *length = 0;
+    uintptr_t base = getRange ? (uintptr_t)getRange(length) : 0;
+    if (!base) *length = 0;
+    return base;
+}
+
+static bool LHHeaderInSharedCache(const void *header, uintptr_t base, size_t length) {
+    return length && (uintptr_t)header >= base && (uintptr_t)header - base < length;
+}
+
+// 全局查找（image 为 NULL）：导出已由 dlsym 查过。先在所有镜像的内存符号表里找，
+// 全部落空后才读取磁盘上的共享缓存本地符号区；共享缓存镜像不再逐个 dlopen/dlclose。
+static void *LHFindSymbolInAllImages(const char *name) {
+    size_t count = 0;
+    const void **headers = LHCopyImageHeaders(&count);
+    if (!headers) return NULL;
+    size_t cacheLength = 0;
+    uintptr_t cacheBase = LHGetSharedCacheRange(&cacheLength);
+    void *result = NULL;
+    for (unsigned pass = 0; pass < 2 && !result; pass++) {
+        bool searchLocal = pass == 1;
+        for (size_t i = 0; i < count && !result; i++) {
+            if (LHHeaderInSharedCache(headers[i], cacheBase, cacheLength)) {
+                LHFindCacheImageSymbols(headers[i], &name, &result, 1, searchLocal);
+                continue;
+            }
+            // 普通镜像可能被卸载，仍持有 dyld 引用后再读；它们没有共享缓存本地符号，只需查一遍。
+            if (searchLocal && cacheLength) continue;
+            struct libhooker_image *image = LHOpenImageForHeader(headers[i]);
+            if (!image) continue;
+            if (searchLocal) LHFindSymbols(image, &name, &result, 1);
+            else LHFindSymbolsInMemory(image, &name, &result, 1);
+            LHCloseImage(image);
+        }
+    }
+    free(headers);
+    return result;
+}
+
 // 按镜像或全局查找符号，返回可直接调用的 PAC 函数指针。
 LIBHOOKER_EXPORT void *MSFindSymbol(const void *header, const char *name) {
     if (!name) return NULL;
     if (!header) {
         void *exported = dlsym(RTLD_DEFAULT, name[0] == '_' ? name + 1 : name);
         if (exported) return exported;
-        size_t count = 0;
-        char **paths = LHCopyImagePaths(NULL, &count);
-        void *result = NULL;
-        for (size_t i = 0; i < count; i++) {
-            struct libhooker_image *image = LHOpenLoadedImage(paths[i]);
-            if (!image) continue;
-            LHFindSymbols(image, &name, &result, 1);
-            LHCloseImage(image);
-            if (result) break;
-        }
-        free(paths);
-        return result;
+        return LHFindSymbolInAllImages(name);
     }
     void *result = NULL;
     struct libhooker_image *image = LHOpenImageForHeader(header);

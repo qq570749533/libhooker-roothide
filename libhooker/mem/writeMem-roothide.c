@@ -79,7 +79,10 @@ static bool LHReadMemory(uintptr_t address, void *data, size_t size) {
 
 // 每次提交都在暂停线程前准备依赖，不能在暂停期间触发首次动态解析。
 bool LHPrepareMemory(void) {
+    // 依赖一经成功准备就在进程内保持有效；此后每个 Hook 事务不再重复权限查询和读回。
+    static atomic_bool prepared;
     struct LHMemoryBackend backend = LHInitializeMemory();
+    if (atomic_load_explicit(&prepared, memory_order_acquire)) return backend.patch && backend.protect;
     vm_prot_t protection;
     uintptr_t address = (uintptr_t)ptrauth_strip(&LHPrepareMemory, ptrauth_key_function_pointer);
     sys_icache_invalidate((void *)address, 0);
@@ -90,6 +93,7 @@ bool LHPrepareMemory(void) {
     // 间接调用阻止编译器消去预热；回滚比较使用内联逐字节读取，不进入 libc。
     void *(*volatile copyMemory)(void *, const void *, size_t) = memcpy;
     copyMemory(&copiedByte, &byte, sizeof(byte));
+    atomic_store_explicit(&prepared, true, memory_order_release);
     return true;
 }
 

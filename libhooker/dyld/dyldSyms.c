@@ -136,7 +136,8 @@ privateFunc bool openDyldCache(const char *dir, const char *arch, bool isDyld4, 
     entry = malloc(entrySize);
     guardRetFalse(!entry);
     
-    lseek(fd, hdr->localSymbolsOffset + fsSymbolInfo->entriesOffset, SEEK_SET);
+    // entries 位于 .symbols 文件的本地符号区内，偏移必须取文件头而不是内存主缓存头。
+    lseek(fd, fsHdr.localSymbolsOffset + fsSymbolInfo->entriesOffset, SEEK_SET);
     
     if (isDyld4){
         if (read(fd, entry, entrySize) != entrySize){

@@ -1,4 +1,4 @@
-// 只保存已加载镜像的路径，查询时持有独立副本并在锁外取得 dyld 引用。
+// 只登记已加载镜像的 header；路径在查询时于锁外向 dyld 取得。
 #include "dyldSyms.h"
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -9,8 +9,6 @@
 struct LHImageRecord {
     const void *header;
     struct LHImageRecord *next;
-    size_t pathSize;
-    char path[];
 };
 
 static struct LHImageRecord *imageRecords;
@@ -20,29 +18,24 @@ static pthread_mutex_t imageLock = PTHREAD_MUTEX_INITIALIZER;
 // libdyld 导出的路径查询只定位镜像，不像 dladdr 那样再搜索最近符号。
 extern const char *dyld_image_path_containing_address(const void *address) __attribute__((weak_import));
 
-// 每个进程都会对全部已加载镜像回调一次，这里只取路径，避免短命进程付出逐镜像符号搜索的开销。
-static const char *LHImagePath(const struct mach_header *header) {
+// 只在查询时解析路径；镜像已卸载时返回空，由调用者跳过。
+static const char *LHImagePath(const void *header) {
     if (dyld_image_path_containing_address) {
         const char *path = dyld_image_path_containing_address(header);
         if (path) return path;
     }
     Dl_info info = {0};
-    return dladdr(header, &info) ? info.dli_fname : NULL;
+    return dladdr(header, &info) && info.dli_fbase == header ? info.dli_fname : NULL;
 }
 
-// dyld 通知期间复制路径，分配和 dyld 查询均在进入本地锁前完成。
+// dyld 会对已加载的全部镜像（大进程近千个）逐个回调；这里只记 header，
+// 不再为每个镜像向 dyld 查询路径，避免引擎加载时付出与镜像数平方相关的开销。
 static void LHImageAdded(const struct mach_header *header, intptr_t slide) {
     (void)slide;
-    const char *imagePath = LHImagePath(header);
-    if (!imagePath) return;
-    size_t length = strlen(imagePath);
-    if (length > SIZE_MAX - sizeof(struct LHImageRecord) - 1) return;
-    struct LHImageRecord *record = malloc(sizeof(*record) + length + 1);
+    struct LHImageRecord *record = malloc(sizeof(*record));
     if (!record) return;
     record->header = header;
     record->next = NULL;
-    record->pathSize = length + 1;
-    memcpy(record->path, imagePath, record->pathSize);
     pthread_mutex_lock(&imageLock);
     *imageTail = record;
     imageTail = &record->next;
@@ -70,51 +63,93 @@ __attribute__((constructor)) static void LHInitializeImageRegistry(void) {
     _dyld_register_func_for_add_image(LHImageAdded);
 }
 
-// 调用者持锁，统计当次路径数组与字符串所需空间并检查溢出。
-static size_t LHImagePathsSize(const void *header, size_t *count) {
-    size_t size = 0;
-    *count = 0;
-    for (struct LHImageRecord *record = imageRecords; record; record = record->next) {
-        if (header && record->header != header) continue;
-        if (record->pathSize > SIZE_MAX - sizeof(char *) ||
-            size > SIZE_MAX - sizeof(char *) - record->pathSize) return 0;
-        size += sizeof(char *) + record->pathSize;
-        (*count)++;
-    }
-    return size;
+// 调用者持锁，统计匹配的记录数。
+static size_t LHImageRecordCount(const void *header) {
+    size_t count = 0;
+    for (struct LHImageRecord *record = imageRecords; record; record = record->next)
+        if (!header || record->header == header) count++;
+    return count;
 }
 
-// 每次查询重新复制路径；锁外分配并重查空间，避免与 dyld/分配器形成锁循环。
+// 锁内只复制 header；锁外再向 dyld 取路径，避免与 dyld 回调持有的锁形成环。
 char **LHCopyImagePaths(const void *header, size_t *count) {
     if (!count) return NULL;
     *count = 0;
+    const void **headers = NULL;
+    size_t headerCount = 0;
     for (;;) {
-        size_t currentCount = 0;
         pthread_mutex_lock(&imageLock);
-        size_t capacity = LHImagePathsSize(header, &currentCount);
+        size_t needed = LHImageRecordCount(header);
         pthread_mutex_unlock(&imageLock);
-        if (!capacity) return NULL;
-        char **paths = malloc(capacity);
-        if (!paths) return NULL;
+        if (!needed || needed > SIZE_MAX / sizeof(*headers)) return NULL;
+        headers = malloc(needed * sizeof(*headers));
+        if (!headers) return NULL;
         pthread_mutex_lock(&imageLock);
-        size_t needed = LHImagePathsSize(header, &currentCount);
-        if (!needed || needed > capacity) {
+        if (LHImageRecordCount(header) > needed) {
             pthread_mutex_unlock(&imageLock);
-            free(paths);
-            if (!needed) return NULL;
+            free(headers);
             continue;
         }
-        char *nextPath = (char *)(paths + currentCount);
-        size_t index = 0;
-        for (struct LHImageRecord *record = imageRecords; record; record = record->next) {
-            if (header && record->header != header) continue;
-            paths[index++] = nextPath;
-            memcpy(nextPath, record->path, record->pathSize);
-            nextPath += record->pathSize;
-        }
+        headerCount = 0;
+        for (struct LHImageRecord *record = imageRecords; record; record = record->next)
+            if (!header || record->header == header) headers[headerCount++] = record->header;
         pthread_mutex_unlock(&imageLock);
-        *count = currentCount;
-        return paths;
+        break;
+    }
+    size_t size = 0, valid = 0;
+    const char **names = malloc(headerCount * sizeof(*names));
+    if (!names) { free(headers); return NULL; }
+    for (size_t i = 0; i < headerCount; i++) {
+        names[i] = LHImagePath(headers[i]);
+        if (!names[i]) continue;
+        size_t length = strlen(names[i]) + 1;
+        if (length > SIZE_MAX - sizeof(char *) || size > SIZE_MAX - sizeof(char *) - length) {
+            free(names); free(headers); return NULL;
+        }
+        size += sizeof(char *) + length;
+        valid++;
+    }
+    char **paths = valid ? malloc(size) : NULL;
+    if (paths) {
+        char *nextPath = (char *)(paths + valid);
+        size_t index = 0;
+        for (size_t i = 0; i < headerCount && index < valid; i++) {
+            if (!names[i]) continue;
+            size_t length = strlen(names[i]) + 1;
+            paths[index++] = nextPath;
+            memcpy(nextPath, names[i], length);
+            nextPath += length;
+        }
+        *count = valid;
+    }
+    free(names);
+    free(headers);
+    return paths;
+}
+
+// 复制当前已登记镜像的 header（按加载顺序）；调用者 free 返回值。
+const void **LHCopyImageHeaders(size_t *count) {
+    if (!count) return NULL;
+    *count = 0;
+    for (;;) {
+        pthread_mutex_lock(&imageLock);
+        size_t needed = LHImageRecordCount(NULL);
+        pthread_mutex_unlock(&imageLock);
+        if (!needed || needed > SIZE_MAX / sizeof(void *)) return NULL;
+        const void **headers = malloc(needed * sizeof(*headers));
+        if (!headers) return NULL;
+        pthread_mutex_lock(&imageLock);
+        if (LHImageRecordCount(NULL) > needed) {
+            pthread_mutex_unlock(&imageLock);
+            free(headers);
+            continue;
+        }
+        size_t index = 0;
+        for (struct LHImageRecord *record = imageRecords; record; record = record->next)
+            headers[index++] = record->header;
+        pthread_mutex_unlock(&imageLock);
+        *count = index;
+        return headers;
     }
 }
 

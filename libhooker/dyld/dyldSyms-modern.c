@@ -265,8 +265,31 @@ static bool LHSymbolBelongsToImage(const struct libhooker_image *image, void *sy
     return dladdr(address, &info) && info.dli_fbase == image->imageHeader;
 }
 
+// 共享缓存镜像永不卸载，可直接读取其内存符号表；不经过 dlopen/dlclose 和 dyld 全局锁。
+// 只查本镜像定义的符号（导出由调用者先用 dlsym 查过），searchLocal 决定是否读取磁盘本地符号区。
+bool LHFindCacheImageSymbols(const void *header, const char **names, void **results, size_t count, bool searchLocal) {
+    if (!header || !names || !results) return false;
+    uintptr_t slide = LHImageSlide(header);
+    if (slide == UINTPTR_MAX) return false;
+    LHSearchImage(header, slide, names, results, count);
+    if (searchLocal && !LHAllSymbolsFound(results, count))
+        LHSearchCache(header, slide, names, results, count);
+    return LHAllSymbolsFound(results, count);
+}
+
+static bool LHFindSymbolsWithOptions(struct libhooker_image *image, const char **names, void **results, size_t count, bool searchLocal);
+
 // 本镜像符号优先；显式重导出仅作回退，普通依赖不参与指定镜像查找。
 LIBHOOKER_EXPORT bool LHFindSymbols(struct libhooker_image *image, const char **names, void **results, size_t count) {
+    return LHFindSymbolsWithOptions(image, names, results, count, true);
+}
+
+// 全局查找的第一阶段不读取共享缓存本地符号区，先在所有镜像的内存符号表中找。
+bool LHFindSymbolsInMemory(struct libhooker_image *image, const char **names, void **results, size_t count) {
+    return LHFindSymbolsWithOptions(image, names, results, count, false);
+}
+
+static bool LHFindSymbolsWithOptions(struct libhooker_image *image, const char **names, void **results, size_t count, bool searchLocal) {
     if (!count) return true;
     if (!results || !names || count > SIZE_MAX / sizeof(void *)) return false;
     memset(results, 0, count * sizeof(void *));
@@ -284,7 +307,7 @@ LIBHOOKER_EXPORT bool LHFindSymbols(struct libhooker_image *image, const char **
         found = LHAllSymbolsFound(results, count);
     }
     if (!found) {
-        LHSearchCache(image->imageHeader, image->slide, names, results, count);
+        if (searchLocal) LHSearchCache(image->imageHeader, image->slide, names, results, count);
         if (image->dyldHandle) {
             for (size_t i = 0; i < count; i++) {
                 if (!results[i] && names[i])

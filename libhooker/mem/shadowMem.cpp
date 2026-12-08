@@ -22,6 +22,8 @@
 #include "header-relay.h"
 #include "writeMem.h"
 #include <mach/mach_vm.h>
+#include <os/log.h>
+#include <time.h>
 #endif
 
 extern "C" bool LHCommitMemory(uintptr_t destination, const void *data, size_t size);
@@ -260,7 +262,13 @@ extern "C" bool LHCommitShadowPages(void) {
     bool preserveResources = false;
     bool pointersPublished = false;
     bool rollbackFailed = false;
+    // 诊断：记录每次提交的页数、暂停线程数和耗时，只在线程恢复后用 debug 级日志输出。
+    uint64_t commitStart = hasDirtyPages ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
+    unsigned dirtyPageCount = 0;
+    if (hasDirtyPages)
+        for (const auto &entry : *shadowPages) dirtyPageCount += entry.second.dirty;
     if (success && hasDirtyPages) success = LHPauseThreads(&pause);
+    unsigned pausedThreadCount = pause.count;
 #endif
     // 先刷新全部脏页；任一读取失败时，尚未向底层提交任何页面。
     if (success && hasDirtyPages) {
@@ -298,6 +306,11 @@ extern "C" bool LHCommitShadowPages(void) {
     preserveResources = success || rollbackFailed;
     LHResumeThreads(&pause);
     LHFinishHookResources(preserveResources);
+    if (hasDirtyPages) {
+        uint64_t elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - commitStart;
+        os_log_debug(OS_LOG_DEFAULT, "libhooker commit: %u pages, %u threads paused, %llu us, %{public}s",
+            dirtyPageCount, pausedThreadCount, (unsigned long long)(elapsed / 1000), success ? "ok" : "failed");
+    }
 #endif
     free(scratch);
     if (shadowPages) {

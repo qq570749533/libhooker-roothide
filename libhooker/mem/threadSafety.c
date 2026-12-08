@@ -1,8 +1,11 @@
 // 提交内存补丁前补齐枚举期间新建的线程；不改写线程寄存器或返回地址。
 #include "threadSafety.h"
 #include <mach/arm/thread_status.h>
+#include <stdatomic.h>
 
 #define LH_THREAD_SNAPSHOT_LIMIT 8
+
+static atomic_bool LHThreadWarmupDone;
 
 // 持有的发送权保持端口名称稳定，后续快照中的同一线程不重复暂停。
 static bool LHThreadAlreadyPaused(const struct LHThreadPause *pause, thread_t thread) {
@@ -44,15 +47,20 @@ bool LHPauseThreads(struct LHThreadPause *pause) {
     pause->allocationSize = 0;
     if (!LHPrepareMemory()) return false;
     thread_t current = mach_thread_self();
-    // 多指令入口预检会调用此接口，首次解析必须发生在线程暂停之前。
-    arm_thread_state64_t state;
-    mach_msg_type_number_t stateCount = ARM_THREAD_STATE64_COUNT;
-    thread_get_state(current, ARM_THREAD_STATE64, (thread_state_t)&state, &stateCount);
-    // 恢复的首次解析也不能留到暂停区；空端口只返回错误，不改变任何线程。
-    thread_resume(MACH_PORT_NULL);
-    // 后续快照会在暂停区释放，先解析这两个释放接口；零长度 VM 释放不改动映射。
-    mach_port_deallocate(mach_task_self(), mach_thread_self());
-    vm_deallocate(mach_task_self(), 0, 0);
+    // 预热只需在进程内做一次：首次解析发生后，这些接口的入口地址不会再变化。
+    // 以前每个 Hook 事务都重复 5 次额外的内核调用，Hook 数量多的进程会把这笔开销放大数百倍。
+    if (!atomic_load_explicit(&LHThreadWarmupDone, memory_order_acquire)) {
+        // 多指令入口预检会调用此接口，首次解析必须发生在线程暂停之前。
+        arm_thread_state64_t state;
+        mach_msg_type_number_t stateCount = ARM_THREAD_STATE64_COUNT;
+        thread_get_state(current, ARM_THREAD_STATE64, (thread_state_t)&state, &stateCount);
+        // 恢复的首次解析也不能留到暂停区；空端口只返回错误，不改变任何线程。
+        thread_resume(MACH_PORT_NULL);
+        // 后续快照会在暂停区释放，先解析这两个释放接口；零长度 VM 释放不改动映射。
+        mach_port_deallocate(mach_task_self(), mach_thread_self());
+        vm_deallocate(mach_task_self(), 0, 0);
+        atomic_store_explicit(&LHThreadWarmupDone, true, memory_order_release);
+    }
     bool success = false;
     for (unsigned round = 0; round < LH_THREAD_SNAPSHOT_LIMIT; round++) {
         thread_act_array_t snapshot = NULL;

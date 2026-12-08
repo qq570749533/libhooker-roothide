@@ -43,6 +43,13 @@ struct libhooker_image *LHOpenImageForHeader(const void *header);
 // 复制当次查询的路径；header 为空时包含全部镜像，调用者统一 free 返回值。
 char **LHCopyImagePaths(const void *header, size_t *count);
 
+// 复制当前已登记镜像的 header（按加载顺序），调用者 free 返回值。
+const void **LHCopyImageHeaders(size_t *count);
+// 共享缓存镜像专用：不持有 dyld 引用，直接查内存符号表，可选再查本地符号区。
+bool LHFindCacheImageSymbols(const void *header, const char **names, void **results, size_t count, bool searchLocal);
+// 与 LHFindSymbols 相同，但不读取共享缓存本地符号区。
+bool LHFindSymbolsInMemory(struct libhooker_image *image, const char **names, void **results, size_t count);
+
 bool LHFindSymbols(struct libhooker_image *libhookerImage,
                   const char **symbolNames,
                   void **searchSyms,

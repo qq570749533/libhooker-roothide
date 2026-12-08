@@ -243,7 +243,8 @@ static void testStableThreads(void) {
     REQUIRE(LHPauseThreads(&pause));
     REQUIRE(mock.enumerations == 2 && pause.count == 3);
     REQUIRE(!mock.threads[CURRENT_THREAD].suspends);
-    REQUIRE(mock.threads[CURRENT_THREAD].reads == 1);
+    // 预热每个进程只做一次，可能已在前面的用例中完成。
+    REQUIRE(mock.threads[CURRENT_THREAD].reads <= 1);
     for (unsigned i = 2; i <= 4; i++) {
         REQUIRE(mock.threads[i].suspends == 1 && mock.threads[i].ownedSuspension);
         REQUIRE(mock.threads[i].references == 1 && !mock.threads[i].reads);
