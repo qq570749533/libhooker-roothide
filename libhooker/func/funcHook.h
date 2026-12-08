@@ -22,8 +22,4 @@ struct LHFunctionHookOld {
     int jmp_reg;
 };
 
-// 与 LHHookFunctions 相同；caller 为发起 Hook 的代码地址，仅用于 debug 日志定位调用者镜像。
-__attribute__((visibility("hidden"))) int LHHookFunctionsFromCaller(const struct LHFunctionHook *hooks, int count,
-    const void *caller);
-
 #endif /* funcHook_h */

@@ -22,13 +22,6 @@
 #endif
 #include <errno.h>
 #include <ptrauth.h>
-#ifdef LH_ROOTHIDE
-#include <dlfcn.h>
-#include <stdatomic.h>
-#include <stdlib.h>
-#include <mach/mach_time.h>
-#include <os/log.h>
-#endif
 #include <string.h>
 #include <sys/mman.h>
 
@@ -227,44 +220,8 @@ static bool LHCreateShortRelay(uintptr_t target, const uint32_t *jump, void **re
 }
 #endif
 
-#ifdef LH_ROOTHIDE
-typedef const void *(*LHHeaderContainingAddress)(const void *);
-
-// 只在事务锁外调用：dyld 查询会取 dyld 内部锁。优先使用只定位镜像的 SPI，
-// 缺失时退回 dladdr；两者都只返回候选，锁内仍按 Mach-O 内容重新核对。
-static uintptr_t LHImageHeaderForAddress(uintptr_t address) {
-    static _Atomic(LHHeaderContainingAddress) lookup;
-    static atomic_bool resolved;
-    if (!atomic_load_explicit(&resolved, memory_order_acquire)) {
-        atomic_store_explicit(&lookup,
-            (LHHeaderContainingAddress)dlsym(RTLD_DEFAULT, "dyld_image_header_containing_address"),
-            memory_order_relaxed);
-        atomic_store_explicit(&resolved, true, memory_order_release);
-    }
-    LHHeaderContainingAddress find = atomic_load_explicit(&lookup, memory_order_relaxed);
-    if (find) {
-        const void *header = find((const void *)address);
-        if (header) return (uintptr_t)header;
-    }
-    Dl_info info = {0};
-    return dladdr((const void *)address, &info) && info.dli_fbase ? (uintptr_t)info.dli_fbase : 0;
-}
-
-// 只有单条 B 够不到替换函数时才可能需要头部中继；近距离 Hook 不做任何 dyld 查询。
-static bool LHMayNeedHeaderRelay(const struct LHFunctionHook *hook) {
-    if (!hook->function || !hook->replacement) return false;
-    uintptr_t target = (uintptr_t)ptrauth_strip(hook->function, ptrauth_key_function_pointer);
-    uintptr_t replacement = (uintptr_t)ptrauth_strip(hook->replacement, ptrauth_key_function_pointer);
-    return !((target | replacement) & 3) && !LHCanBranch(target, replacement);
-}
-#endif
-
 // 近距离入口优先单条直跳；远距离沿用三条指令及独立中继。
-// imageHeader 为锁外查得的目标镜像头，仅在需要头部中继时使用，可为 0。
-static int LHHookFunction(void *symbol, void *hook, void **old, uint8_t reg, uintptr_t imageHeader) {
-#ifndef LH_ROOTHIDE
-    (void)imageHeader;
-#endif
+int LHHookFunction(void *symbol, void *hook, void **old, uint8_t reg) {
     if (!symbol || !hook) return LIBHOOKER_ERR_NO_SYMBOL;
     uintptr_t target = (uintptr_t)ptrauth_strip(symbol, ptrauth_key_function_pointer);
     uintptr_t replacement = (uintptr_t)ptrauth_strip(hook, ptrauth_key_function_pointer);
@@ -322,7 +279,7 @@ static int LHHookFunction(void *symbol, void *hook, void **old, uint8_t reg, uin
             if (!assemble_jmp_into(jump, replacement, false, reg)) goto done;
             if (LHCreateShortRelay(target, jump, &resources->relay)) destination = (uintptr_t)resources->relay;
             else {
-                headerRelay = LHPrepareHeaderRelay(target, imageHeader, JMPSIZ * 4, &headerAddress);
+                headerRelay = LHPrepareHeaderRelay(target, JMPSIZ * 4, &headerAddress);
                 if (!headerRelay) goto done;
                 destination = headerAddress;
             }
@@ -377,64 +334,10 @@ done:
     return result;
 }
 
-#ifdef LH_ROOTHIDE
-static const char *LHBaseName(const char *path) {
-    if (!path) return "?";
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
-}
-
-// debug 级：逐个记录被 Hook 的位置（所在镜像与最近符号）、替换函数所在镜像和发起调用的镜像。
-// 只在 debug 日志开启时调用 dladdr，且在事务锁之外。
-static void LHLogHooks(const struct LHFunctionHook *hooks, int count, const void *caller, int success,
-        uint64_t elapsedTicks) {
-    if (!os_log_type_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEBUG)) return;
-    mach_timebase_info_data_t base = {1, 1};
-    mach_timebase_info(&base);
-    if (!base.denom) base.numer = base.denom = 1;
-    unsigned long long us = (unsigned long long)(elapsedTicks * base.numer / base.denom / 1000);
-    Dl_info callerInfo = {0};
-    if (caller) dladdr(ptrauth_strip(caller, ptrauth_key_return_address), &callerInfo);
-    os_log_debug(OS_LOG_DEFAULT, "libhooker hook: [%{public}s] %d/%d installed in %llu us, caller %{public}s",
-        getprogname(), success, count, us, LHBaseName(callerInfo.dli_fname));
-    for (int i = 0; i < count && i < 16; i++) {
-        Dl_info target = {0}, replacement = {0};
-        if (hooks[i].function) dladdr(ptrauth_strip(hooks[i].function, ptrauth_key_function_pointer), &target);
-        if (hooks[i].replacement) dladdr(ptrauth_strip(hooks[i].replacement, ptrauth_key_function_pointer), &replacement);
-        uintptr_t address = (uintptr_t)ptrauth_strip(hooks[i].function, ptrauth_key_function_pointer);
-        os_log_debug(OS_LOG_DEFAULT, "libhooker hook: [%{public}s]   target %{public}s`%{public}s+0x%lx -> %{public}s`%{public}s",
-            getprogname(), LHBaseName(target.dli_fname), target.dli_sname ?: "?",
-            (unsigned long)(target.dli_saddr ? address - (uintptr_t)target.dli_saddr : 0),
-            LHBaseName(replacement.dli_fname), replacement.dli_sname ?: "?");
-    }
-}
-#endif
-
 // 整批 Hook 共用影子事务锁，失败向调用方返回真实状态。
 LIBHOOKER_EXPORT int LHHookFunctions(const struct LHFunctionHook *hooks, int count) {
-    return LHHookFunctionsFromCaller(hooks, count, __builtin_return_address(0));
-}
-
-int LHHookFunctionsFromCaller(const struct LHFunctionHook *hooks, int count, const void *caller) {
     if (!hooks || count < 0) { errno = LIBHOOKER_ERR_NO_SYMBOL; return 0; }
-#ifdef LH_ROOTHIDE
-    uint64_t hookStart = mach_absolute_time();
-#else
-    (void)caller;
-#endif
-    uintptr_t localHeaders[8] = {0};
-    uintptr_t *imageHeaders = NULL;
-#ifdef LH_ROOTHIDE
-    // 锁外解析镜像布局：持有事务锁时进入 dyld 会与 dyld 构造路径中的 Hook 调用形成锁顺序倒置。
-    // 分配失败时这些 Hook 只是不能使用头部中继，与查不到镜像头的结果相同。
-    imageHeaders = (size_t)count <= sizeof(localHeaders) / sizeof(*localHeaders) ? localHeaders :
-        calloc((size_t)count, sizeof(*imageHeaders));
-    if (imageHeaders)
-        for (int i = 0; i < count; i++)
-            if (LHMayNeedHeaderRelay(&hooks[i])) imageHeaders[i] = LHImageHeaderForAddress(
-                (uintptr_t)ptrauth_strip(hooks[i].function, ptrauth_key_function_pointer));
-#endif
-    LHBeginMemoryTransaction();
+    LHLockMemory();
     int success = 0;
     errno = 0;
     for (int i = 0; i < count; i++) {
@@ -453,17 +356,12 @@ int LHHookFunctionsFromCaller(const struct LHFunctionHook *hooks, int count, con
             if (hooks[i].options->options & LHOptionsSetJumpReg) reg = hooks[i].options->jmp_reg;
         }
         int result = reg < 0 || reg >= 31 ? LIBHOOKER_ERR_BAD_INSN_AT_START :
-            LHHookFunction(hooks[i].function, hooks[i].replacement, hooks[i].oldptr, reg,
-                imageHeaders ? imageHeaders[i] : 0);
+            LHHookFunction(hooks[i].function, hooks[i].replacement, hooks[i].oldptr, reg);
         if (result == LIBHOOKER_OK) success++; else errno = result;
     }
     if (!LHCommitShadowPages()) success = 0;
     int commitError = errno;
-    LHEndMemoryTransaction();
-    if (imageHeaders && imageHeaders != localHeaders) free(imageHeaders);
-#ifdef LH_ROOTHIDE
-    LHLogHooks(hooks, count, caller, success, mach_absolute_time() - hookStart);
-#endif
+    LHUnlockMemory();
     errno = commitError;
     return success;
 }

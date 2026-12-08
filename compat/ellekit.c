@@ -1,14 +1,13 @@
 // 保留常用 ElleKit C 入口，供链接旧 install-name 的插件过渡。
 #include "libhooker.h"
 #include "funcMacros.h"
-#include "../libhooker/func/funcHook.h"
 #include <mach/mach.h>
 #include <ptrauth.h>
 
 // 将 ElleKit 的 C 函数 Hook 入口转发到 libhooker。
 LIBHOOKER_EXPORT void EKHookFunction(void *target, void *replacement, void **original) {
     struct LHFunctionHook hook = {target, replacement, original, NULL};
-    LHHookFunctionsFromCaller(&hook, 1, __builtin_return_address(0));
+    LHHookFunctions(&hook, 1);
 }
 
 // libhooker 始终对安装事务加锁，无需切换全局状态。

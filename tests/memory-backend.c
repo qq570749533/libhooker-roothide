@@ -33,7 +33,6 @@ static struct {
     unsigned failedReadCall, shortReadCall, corruptReadCall;
     bool mutateCleanOnVerification;
     bool driftAfterVerification;
-    size_t lastPatchOffset, lastPatchSize;
 } mock;
 
 // 初始化测试页、原字节、替换数据和独立生成的脏字节位图。
@@ -53,12 +52,9 @@ static void dirtyRange(size_t start, size_t length) {
     for (size_t index = start; index < start + length; index++) mask[index / 8] |= 1u << (index % 8);
 }
 
-// 模拟 bootstrap 提交：服务后端只写脏区间（必须位于测试页内），支持未写、半写或全写后仍返回失败。
+// 模拟 bootstrap 整页提交，支持未写、半写或全写后仍返回失败。
 static kern_return_t mockPatch(void *destination, const void *source, size_t size) {
-    REQUIRE((uint8_t *)destination >= memory && size > 0 && size <= PAGE_SIZE &&
-        (size_t)((uint8_t *)destination - memory) <= PAGE_SIZE - size);
-    mock.lastPatchOffset = (size_t)((uint8_t *)destination - memory);
-    mock.lastPatchSize = size;
+    REQUIRE(destination == memory && size == PAGE_SIZE);
     struct PatchAction action = {size, KERN_SUCCESS};
     if (mock.patches < mock.actionCount) action = mock.actions[mock.patches];
     mock.patches++;
@@ -125,17 +121,10 @@ static kern_return_t mockLegacyProtect(vm_map_t task, mach_vm_address_t address,
         boolean_t maximum, vm_prot_t protection) {
     return mockProtect(task, address, size, maximum, protection);
 }
-// 本地写入器只接受整页。
 static kern_return_t mockLegacyPatch(void *destination, const void *source, size_t size) {
-    REQUIRE(destination == memory && size == PAGE_SIZE);
     return mockPatch(destination, source, size);
 }
 
-// 模拟当前线程是否持有事务锁；持锁时后端只能读取缓存，不得调用 dlsym 或准备本地写入器。
-static bool lockHeld;
-static bool mockLockHeld(void) { return lockHeld; }
-
-#define LHMemoryLockHeld mockLockHeld
 #define LHPrepareLegacyMemory mockPrepareLegacy
 #define LHLegacyProtect mockLegacyProtect
 #define LHLegacyPatch mockLegacyPatch
@@ -151,7 +140,6 @@ static bool mockLockHeld(void) { return lockHeld; }
 #undef mach_vm_read_overwrite
 #undef sys_icache_invalidate
 #undef LHPrepareLegacyMemory
-#undef LHMemoryLockHeld
 #undef LHLegacyProtect
 #undef LHLegacyPatch
 
@@ -181,37 +169,11 @@ static void testCommitProtection(void) {
         dirtyRange(8, 8);
         REQUIRE(LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, protections[index]));
         REQUIRE(mock.patches == 1 && mock.protection == protections[index] && mock.invalidations == 1);
-        // 服务后端只提交脏区间；本地写入器仍按整页提交。脏区间外的字节保持不变。
-        bool legacy = LHInitializeMemory().patch == mockLegacyPatch;
-        REQUIRE(mock.lastPatchOffset == (legacy ? 0 : 8) && mock.lastPatchSize == (legacy ? PAGE_SIZE : 8));
-        if (!legacy) REQUIRE(memory[7] == 0x35 && memory[8] == 0x91 && memory[15] == 0x91 && memory[16] == 0x35);
     }
-    // 不连续的脏字节写为一个覆盖首尾的区间，中间字节取调用者合并好的实时内容。
-    resetFixture(VM_PROT_READ | VM_PROT_EXECUTE);
-    dirtyRange(100, 2);
-    dirtyRange(200, 4);
-    memcpy(replacement, memory, PAGE_SIZE);
-    memset(replacement + 100, 0x91, 2);
-    memset(replacement + 200, 0x91, 4);
-    REQUIRE(LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ | VM_PROT_EXECUTE));
-    if (LHInitializeMemory().patch != mockLegacyPatch)
-        REQUIRE(mock.lastPatchOffset == 100 && mock.lastPatchSize == 104);
-    REQUIRE(!memcmp(memory, replacement, PAGE_SIZE));
-    struct LHBackendTimings timings;
-    LHTakeBackendTimings(&timings);
-    REQUIRE(timings.patchCalls >= 1 && timings.regionCalls >= 1);
-    LHTakeBackendTimings(&timings);
-    REQUIRE(!timings.patchCalls && !timings.regionCalls && !timings.patchBytes);
-    // 没有脏字节时不调用后端。
-    resetFixture(VM_PROT_READ | VM_PROT_EXECUTE);
-    REQUIRE(LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ | VM_PROT_EXECUTE));
-    REQUIRE(!mock.patches || LHInitializeMemory().patch == mockLegacyPatch);
     resetFixture(VM_PROT_READ);
-    dirtyRange(8, 8);
     REQUIRE(!LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ | VM_PROT_EXECUTE));
     REQUIRE(!mock.patches && !mock.protects);
     resetFixture(VM_PROT_READ);
-    dirtyRange(8, 8);
     mock.failedProtectionCall = 1;
     REQUIRE(!LHCommitMemoryRanges((uintptr_t)memory, replacement, PAGE_SIZE, mask, VM_PROT_READ));
     REQUIRE(mock.patches == 1 && mock.protection == (VM_PROT_READ | VM_PROT_EXECUTE));
@@ -287,23 +249,6 @@ static void testUnavailableAttempt(void) {
     REQUIRE(mock.protection == (VM_PROT_READ | VM_PROT_EXECUTE));
 }
 
-// 持锁且尚未解析时不进入 dyld：不调用 dlsym、不准备本地写入器，提交直接失败且不改动内存。
-// 锁外解析成功后，锁内读取同一份缓存。
-static void testNoResolutionWhileLocked(void) {
-    lockHeld = true;
-    struct LHMemoryBackend backend = LHInitializeMemory();
-    REQUIRE(!backend.protect && !backend.patch);
-    testUnavailableAttempt();
-    REQUIRE(resolutions == 0 && legacyPreparations == 0);
-    lockHeld = false;
-    backend = LHInitializeMemory();
-    REQUIRE(backend.protect == mockProtect && backend.patch == mockPatch && resolutions == 2);
-    lockHeld = true;
-    backend = LHInitializeMemory();
-    REQUIRE(backend.protect == mockProtect && backend.patch == mockPatch && resolutions == 2);
-    lockHeld = false;
-}
-
 // 每个选择模式运行于独立进程，覆盖真实生产选择器的成功缓存和失败重试。
 int main(int argc, char **argv) {
     if (argc > 2) return 2;
@@ -353,8 +298,6 @@ int main(int argc, char **argv) {
             // 初始化成功后即使服务导出出现，仍固定使用成对的本地后端。
             availableExports = 3;
         }
-    } else if (!strcmp(mode, "locked")) {
-        testNoResolutionWhileLocked();
     } else if (strcmp(mode, "service")) {
         fprintf(stderr, "unknown memory backend mode: %s\n", mode);
         return 2;

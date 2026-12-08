@@ -1,11 +1,7 @@
 // 直接检查生产中继位图的截断、合并与高地址边界，不改写实际代码页。
 #include <stdio.h>
 #include <stdlib.h>
-#include <ptrauth.h>
-// 头部中继在事务锁内运行，不得再向 dyld 查询镜像；任何 dladdr 调用都让测试立即失败。
-#define dladdr(address, info) (abort(), 0)
 #include "../libhooker/mem/header-relay.c"
-#undef dladdr
 
 static unsigned checks;
 #define REQUIRE(condition) do { \
@@ -84,17 +80,6 @@ static void testNameCommand(uint32_t type, uint32_t minimum) {
     REQUIRE(!LHRelayMetadataOutside(&fixture.command, 0x1000, 0x2000));
 }
 
-// 锁外未查得镜像头或镜像头位于目标之后时直接拒绝，不留下预留，也不调用 dyld。
-static void testMissingImageHeader(void) {
-    uintptr_t target = (uintptr_t)ptrauth_strip((void *)testSmallAndEmptyRanges, ptrauth_key_function_pointer);
-    uintptr_t address = 1;
-    pending = retained = NULL;
-    REQUIRE(LHPrepareHeaderRelay(target, 0, 16, &address) == NULL && address == 0);
-    address = 1;
-    REQUIRE(LHPrepareHeaderRelay(target, target + 4, 16, &address) == NULL && address == 0);
-    REQUIRE(pending == NULL && retained == NULL);
-}
-
 // 运行全部纯内存边界检查，不连接设备。
 int main(void) {
     testNameCommand(LC_SUB_FRAMEWORK, sizeof(struct sub_framework_command));
@@ -114,7 +99,6 @@ int main(void) {
     testClippedRanges();
     testOverlapAndHighAddresses();
     testSmallAndEmptyRanges();
-    testMissingImageHeader();
     printf("header-relay-mask: %u checks passed\n", checks);
     return 0;
 }

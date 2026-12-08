@@ -12,8 +12,6 @@ request_userspace_restart() {
 }
 
 if [ "${1:-}" = configure ]; then
-    # 插件 Filter 缓存由 root 进程按需重建；升级后清掉旧格式，避免依赖旧版本写出的文件。
-    rm -f /usr/lib/libhooker/filter-cache.bin /usr/lib/libhooker/filter-cache.bin.*.tmp 2>/dev/null || :
     echo 'libhooker installed. Restart the userspace from your bootstrap/jailbreak app to activate.'
     request_userspace_restart
 fi

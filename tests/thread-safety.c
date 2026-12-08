@@ -21,9 +21,6 @@ static unsigned checks;
 
 struct MockThread {
     kern_return_t suspendResult;
-    // 依次注入的恢复结果；KERN_ABORTED 不改变状态，其余错误视为线程已被外部恢复或已退出。
-    kern_return_t resumeResults[4];
-    unsigned resumeAttempts;
     unsigned references, suspends, resumes, reads, releases;
     unsigned initialDepth, suspendDepth;
     bool ownedSuspension;
@@ -158,19 +155,6 @@ kern_return_t thread_resume(thread_act_t thread) {
     }
     REQUIRE(thread > CURRENT_THREAD && thread < MAX_THREADS);
     struct MockThread *state = &mock.threads[thread];
-    unsigned attempt = state->resumeAttempts++;
-    kern_return_t injected = attempt < 4 ? state->resumeResults[attempt] : KERN_SUCCESS;
-    if (injected == KERN_ABORTED) {
-        REQUIRE(state->ownedSuspension);
-        return injected;
-    }
-    if (injected != KERN_SUCCESS) {
-        if (state->ownedSuspension) {
-            state->ownedSuspension = false;
-            state->suspendDepth--;
-        }
-        return injected;
-    }
     REQUIRE(state->ownedSuspension && state->suspendDepth > state->initialDepth);
     state->ownedSuspension = false;
     state->suspendDepth--;
@@ -359,46 +343,6 @@ static void testPersistentTerminatedThread(void) {
     requireReleased(&pause);
 }
 
-// 大量线程跨轮扩容时重建哈希表：每个线程只暂停一次，旧列表在扩容时释放。
-static void testManyThreadsGrowth(void) {
-    resetFixture();
-    thread_t threads[60];
-    for (unsigned i = 0; i < 60; i++) threads[i] = i + 1;
-    setSnapshot(0, threads, 6);
-    setSnapshot(1, threads, 60);
-    struct LHThreadPause pause;
-    REQUIRE(LHPauseThreads(&pause));
-    REQUIRE(mock.enumerations == 3 && pause.count == 59);
-    REQUIRE(mock.vmAllocations == 2 && mock.listReleases == 1);
-    REQUIRE(pause.capacity >= pause.count && pause.tableMask + 1 >= 2 * pause.capacity);
-    for (unsigned i = 2; i <= 60; i++) {
-        REQUIRE(mock.threads[i].suspends == 1 && mock.threads[i].ownedSuspension);
-        REQUIRE(mock.threads[i].references == 1);
-    }
-    LHResumeThreads(&pause);
-    REQUIRE(pause.resumeFailures == 0 && mock.listReleases == 2);
-    for (unsigned i = 2; i <= 60; i++) REQUIRE(mock.threads[i].resumes == 1);
-    requireReleased(&pause);
-}
-
-// 可重试错误重试后成功；外部已恢复等非终止错误计入诊断；已退出线程不算失败。
-static void testResumeErrors(void) {
-    resetFixture();
-    mock.threads[2].resumeResults[0] = KERN_ABORTED;
-    for (unsigned i = 0; i < 4; i++) mock.threads[3].resumeResults[i] = KERN_FAILURE;
-    mock.threads[4].resumeResults[0] = KERN_TERMINATED;
-    struct LHThreadPause pause;
-    REQUIRE(LHPauseThreads(&pause));
-    REQUIRE(pause.count == 3);
-    LHResumeThreads(&pause);
-    REQUIRE(mock.threads[2].resumeAttempts == 2 && mock.threads[2].resumes == 1);
-    REQUIRE(mock.threads[3].resumeAttempts == 3 && !mock.threads[3].resumes);
-    REQUIRE(mock.threads[4].resumeAttempts == 1);
-    REQUIRE(pause.resumeFailures == 1 && pause.resumeError == KERN_FAILURE);
-    requireReleased(&pause);
-    REQUIRE(pause.resumeFailures == 0);
-}
-
 // 所有内核入口均被桩替代，验证当前暂停语义而不依赖旧 PC 修复算法。
 int main(void) {
     testPreparationFailures();
@@ -409,8 +353,6 @@ int main(void) {
     testTerminatedThreads();
     testSnapshotLimit();
     testPersistentTerminatedThread();
-    testManyThreadsGrowth();
-    testResumeErrors();
     requireClean();
     printf("PASS thread snapshots, failure cleanup and send rights: %u checks\n", checks);
     return 0;

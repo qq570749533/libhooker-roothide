@@ -10,9 +10,7 @@
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
-#include <mach/mach_time.h>
 #include <stdatomic.h>
-#include <time.h>
 #include <string.h>
 #include <sys/mman.h>
 
@@ -21,18 +19,12 @@ typedef kern_return_t (*LHPatch)(void *, const void *, size_t);
 struct LHMemoryBackend { LHProtect protect; LHPatch patch; };
 
 // 仅缓存进程期接口的成功地址；解析不持本地锁，允许加载构造重入及缺失重试。
-// 持有事务锁时只读缓存：dlsym 会取 dyld 锁，而 dyld 构造路径可能反过来等待事务锁。
-// 公开入口在加锁前已经调用 LHPrepareMemory 完成解析，锁内缺失与锁外缺失结果相同。
 static struct LHMemoryBackend LHInitializeMemory(void) {
     static _Atomic(LHProtect) cachedProtect;
     static _Atomic(LHPatch) cachedPatch;
     static atomic_bool cachedLegacy;
     if (atomic_load_explicit(&cachedLegacy, memory_order_acquire)) {
         return (struct LHMemoryBackend){LHLegacyProtect, LHLegacyPatch};
-    }
-    if (LHMemoryLockHeld()) {
-        return (struct LHMemoryBackend){atomic_load_explicit(&cachedProtect, memory_order_relaxed),
-            atomic_load_explicit(&cachedPatch, memory_order_relaxed)};
     }
     LHProtect protect = atomic_load_explicit(&cachedProtect, memory_order_relaxed);
     if (!protect) {
@@ -52,25 +44,8 @@ static struct LHMemoryBackend LHInitializeMemory(void) {
     return (struct LHMemoryBackend){protect, patch};
 }
 
-// 只在事务锁内（含线程暂停区）累加；mach_absolute_time 读 commpage，不进入内核或加锁。
-static struct LHBackendTimings LHTimings;
-
-void LHTakeBackendTimings(struct LHBackendTimings *timings) {
-    if (timings) *timings = LHTimings;
-    LHTimings = (struct LHBackendTimings){0};
-}
-
 // 递归进入共享缓存的子映射，避免把外层只读权限误当成代码页权限。
-static bool LHGetProtectionUntimed(uintptr_t page, vm_prot_t *protection);
 static bool LHGetProtection(uintptr_t page, vm_prot_t *protection) {
-    uint64_t start = mach_absolute_time();
-    bool result = LHGetProtectionUntimed(page, protection);
-    LHTimings.regionTicks += mach_absolute_time() - start;
-    LHTimings.regionCalls++;
-    return result;
-}
-
-static bool LHGetProtectionUntimed(uintptr_t page, vm_prot_t *protection) {
     natural_t depth = 0;
     for (;;) {
         mach_vm_address_t address = page;
@@ -118,9 +93,6 @@ bool LHPrepareMemory(void) {
     // 间接调用阻止编译器消去预热；回滚比较使用内联逐字节读取，不进入 libc。
     void *(*volatile copyMemory)(void *, const void *, size_t) = memcpy;
     copyMemory(&copiedByte, &byte, sizeof(byte));
-    // 暂停区内的分段计时接口也在这里完成首次调用。
-    (void)mach_absolute_time();
-    (void)clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
     atomic_store_explicit(&prepared, true, memory_order_release);
     return true;
 }
@@ -181,56 +153,10 @@ static void LHCopyDirtyRanges(uint8_t *destination, const uint8_t *data, const u
 
 // 恢复快照记录的权限，并根据实际结果判断，避免后端错误码掩盖已完成的修改。
 static bool LHRestoreProtection(struct LHMemoryBackend backend, uintptr_t page, size_t size, vm_prot_t protection) {
-    uint64_t start = mach_absolute_time();
     vm_prot_t current;
-    bool restored = LHGetProtection(page, &current) && current == protection;
-    if (!restored) {
-        backend.protect(mach_task_self(), page, size, false, protection);
-        LHTimings.protectCalls++;
-        restored = LHGetProtection(page, &current) && current == protection;
-    }
-    LHTimings.restoreTicks += mach_absolute_time() - start;
-    return restored;
-}
-
-// 脏字节覆盖的最小连续区间；区间内的非脏字节由调用者事先按实时内容合并，写回不改变它们。
-static void LHDirtySpan(const uint8_t *mask, size_t size, size_t *first, size_t *length) {
-    size_t begin = size, end = 0;
-    for (size_t group = 0; group < size / 8; group++) {
-        if (!mask[group]) continue;
-        for (unsigned bit = 0; bit < 8; bit++) {
-            if (!(mask[group] & (1u << bit))) continue;
-            size_t offset = group * 8 + bit;
-            if (offset < begin) begin = offset;
-            if (offset + 1 > end) end = offset + 1;
-        }
-    }
-    *first = begin < end ? begin : 0;
-    *length = begin < end ? end - begin : 0;
-}
-
-// 服务后端（substrate_hook_memory）只写脏区间，与 ElleKit 的调用形态一致，减少复制与指令缓存维护；
-// 本地 legacy 写入器按整页工作，保留整页提交。
-static kern_return_t LHPatchSpan(struct LHMemoryBackend backend, uintptr_t page, const uint8_t *data,
-        const uint8_t *mask, size_t size, size_t *first, size_t *length) {
-    if (backend.patch == LHLegacyPatch) { *first = 0; *length = size; }
-    else LHDirtySpan(mask, size, first, length);
-    if (!*length) return KERN_SUCCESS;
-    uint64_t start = mach_absolute_time();
-    uint64_t cpuStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
-    kern_return_t kr = backend.patch((void *)(page + *first), data + *first, *length);
-    LHTimings.patchCPUNanoseconds += clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpuStart;
-    LHTimings.patchTicks += mach_absolute_time() - start;
-    LHTimings.patchCalls++;
-    LHTimings.patchBytes += *length;
-    return kr;
-}
-
-static void LHInvalidateSpan(uintptr_t page, size_t first, size_t length) {
-    if (!length) return;
-    uint64_t start = mach_absolute_time();
-    sys_icache_invalidate((void *)(page + first), length);
-    LHTimings.icacheTicks += mach_absolute_time() - start;
+    if (LHGetProtection(page, &current) && current == protection) return true;
+    backend.protect(mach_task_self(), page, size, false, protection);
+    return LHGetProtection(page, &current) && current == protection;
 }
 
 // 按快照权限提交；拒绝权限漂移，底层失败后仍尝试恢复原权限。
@@ -248,10 +174,9 @@ bool LHCommitMemoryRanges(uintptr_t page, const void *data, size_t size, const u
         LHCopyDirtyRanges((void *)page, data, mask, size);
         return true;
     }
-    size_t first, length;
-    kern_return_t kr = LHPatchSpan(backend, page, data, mask, size, &first, &length);
+    kern_return_t kr = backend.patch((void *)page, data, size);
     bool restoredProtection = LHRestoreProtection(backend, page, size, (vm_prot_t)protection);
-    LHInvalidateSpan(page, first, length);
+    sys_icache_invalidate((void *)page, size);
     return kr == KERN_SUCCESS && restoredProtection;
 }
 
@@ -284,10 +209,9 @@ bool LHRestoreMemoryRanges(uintptr_t page, const void *original, size_t size,
     if (writableData) LHCopyDirtyRanges((void *)page, expected, mask, size);
     else {
         // 错误返回也可能已完成全部或部分写入，始终恢复权限并以回读结果为准。
-        size_t first, length;
-        LHPatchSpan(backend, page, expected, mask, size, &first, &length);
+        backend.patch((void *)page, expected, size);
         bool restoredProtection = LHRestoreProtection(backend, page, size, (vm_prot_t)protection);
-        LHInvalidateSpan(page, first, length);
+        sys_icache_invalidate((void *)page, size);
         if (!restoredProtection) return false;
     }
     if (!LHReadMemory(page, actual, size) || !LHRestoredBytesMatch(expected, actual, mask, size, writableData)) return false;

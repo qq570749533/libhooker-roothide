@@ -135,8 +135,6 @@ static char *mockRealpath(const char *path, char *resolved) {
 #define realpath mockRealpath
 #ifndef LH_DYLD_TEST_SOURCE
 #define LH_DYLD_TEST_SOURCE "../libhooker/dyld/dyldSyms-modern.c"
-// 只有当前源码有段范围归属判断；shipped22 负对照沿用旧实现，不运行该用例。
-#define LH_TEST_CURRENT_DYLD_SOURCE 1
 #endif
 #include LH_DYLD_TEST_SOURCE
 #undef realpath
@@ -279,46 +277,7 @@ static void testInvalidMachO(void) {
     }
 }
 
-#if LH_TEST_CURRENT_DYLD_SOURCE
-// 地址归属只看本镜像已映射段：跳过 __PAGEZERO 与共享的 __LINKEDIT，相邻镜像和越界地址都不属于本镜像。
-static void testSymbolOwnership(void) {
-    static struct {
-        struct mach_header_64 header;
-        struct segment_command_64 segments[4];
-    } image;
-    const uintptr_t slide = 0x8000;
-    const char *names[] = {"__PAGEZERO", "__TEXT", "__DATA", "__LINKEDIT"};
-    const uint64_t addresses[] = {0, 0x100000000ULL, 0x100010000ULL, 0x100020000ULL};
-    image.header = (struct mach_header_64){.magic = MH_MAGIC_64, .filetype = MH_DYLIB,
-        .ncmds = 4, .sizeofcmds = sizeof(image.segments)};
-    for (unsigned i = 0; i < 4; i++) {
-        image.segments[i] = (struct segment_command_64){.cmd = LC_SEGMENT_64,
-            .cmdsize = sizeof(struct segment_command_64), .vmaddr = addresses[i],
-            .vmsize = i ? 0x4000 : 0x100000000ULL, .initprot = i ? VM_PROT_READ : 0, .maxprot = i ? VM_PROT_READ : 0};
-        strncpy(image.segments[i].segname, names[i], sizeof(image.segments[i].segname));
-    }
-    image.segments[1].initprot = image.segments[1].maxprot = VM_PROT_READ | VM_PROT_EXECUTE;
-    image.segments[2].initprot = image.segments[2].maxprot = VM_PROT_READ | VM_PROT_WRITE;
-    struct libhooker_image handle = {.imageHeader = &image.header, .slide = slide, .dyldHandle = NULL};
-    REQUIRE(LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100000010ULL + slide)));
-    REQUIRE(LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100013ff8ULL + slide)));
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100004000ULL + slide)));
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100020010ULL + slide)));
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x10ULL + slide)));
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100000010ULL)));
-    REQUIRE(!LHSymbolBelongsToImage(&handle, NULL));
-    // 加载命令损坏时拒绝归属，而不是越界读取。
-    image.segments[2].cmdsize = 0;
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100010010ULL + slide)));
-    handle.slide = UINTPTR_MAX;
-    REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100000010ULL + slide)));
-}
-#endif
-
 int main(void) {
-#if LH_TEST_CURRENT_DYLD_SOURCE
-    testSymbolOwnership();
-#endif
     testPresentForkHooks();
     testCacheOnlyImage();
     testDiskAlias();

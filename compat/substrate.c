@@ -2,16 +2,12 @@
 #include "libhooker.h"
 #include "libblackjack.h"
 #include "funcMacros.h"
-#include "../libhooker/func/funcHook.h"
 #include "../libhooker/dyld/dyldSyms.h"
 #include "../libblackjack/objc/objc.h"
 #include <dlfcn.h>
-#include <mach/mach_time.h>
-#include <os/log.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
 #include <stdlib.h>
-#include <string.h>
 
 // 仅返回已加载镜像的 Mach-O 头，不把私有句柄暴露给调用者。
 LIBHOOKER_EXPORT const void *MSGetImageByName(const char *path) {
@@ -74,32 +70,8 @@ static void *LHFindSymbolInAllImages(const char *name) {
     return result;
 }
 
-static void *LHFindSymbolUntimed(const void *header, const char *name);
-
-// debug 级：记录符号查找耗时、所在镜像与调用者，定位私有符号（共享缓存本地符号区）查找成本。
-LIBHOOKER_EXPORT void *MSFindSymbol(const void *header, const char *name) {
-    if (!os_log_type_enabled(OS_LOG_DEFAULT, OS_LOG_TYPE_DEBUG)) return LHFindSymbolUntimed(header, name);
-    const void *caller = __builtin_return_address(0);
-    uint64_t start = mach_absolute_time();
-    void *result = LHFindSymbolUntimed(header, name);
-    uint64_t elapsed = mach_absolute_time() - start;
-    mach_timebase_info_data_t base = {1, 1};
-    mach_timebase_info(&base);
-    if (!base.denom) base.numer = base.denom = 1;
-    Dl_info image = {0}, callerInfo = {0};
-    if (header) dladdr(header, &image);
-    dladdr(ptrauth_strip(caller, ptrauth_key_return_address), &callerInfo);
-    const char *imageName = image.dli_fname ? strrchr(image.dli_fname, '/') : NULL;
-    const char *callerName = callerInfo.dli_fname ? strrchr(callerInfo.dli_fname, '/') : NULL;
-    os_log_debug(OS_LOG_DEFAULT, "libhooker MSFindSymbol: [%{public}s] %{public}s in %{public}s: %{public}s, %llu us, caller %{public}s",
-        getprogname(), name ?: "(null)", header ? (imageName ? imageName + 1 : "?") : "(all images)",
-        result ? "found" : "not found", (unsigned long long)(elapsed * base.numer / base.denom / 1000),
-        callerName ? callerName + 1 : "?");
-    return result;
-}
-
 // 按镜像或全局查找符号，返回可直接调用的 PAC 函数指针。
-static void *LHFindSymbolUntimed(const void *header, const char *name) {
+LIBHOOKER_EXPORT void *MSFindSymbol(const void *header, const char *name) {
     if (!name) return NULL;
     if (!header) {
         void *exported = dlsym(RTLD_DEFAULT, name[0] == '_' ? name + 1 : name);
@@ -117,7 +89,7 @@ static void *LHFindSymbolUntimed(const void *header, const char *name) {
 // 安装 C 函数 Hook 并提供原函数入口。
 LIBHOOKER_EXPORT void MSHookFunction(void *target, void *replacement, void **original) {
     struct LHFunctionHook hook = {target, replacement, original, NULL};
-    LHHookFunctionsFromCaller(&hook, 1, __builtin_return_address(0));
+    LHHookFunctions(&hook, 1);
 }
 
 // 安装 Objective-C 方法 Hook。

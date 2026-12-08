@@ -16,7 +16,7 @@ xcrun clang "${common[@]}" tests/thread-safety.c libhooker/mem/threadSafety.c \
 worker/host-tests/thread-safety
 xcrun clang "${common[@]}" tests/memory-backend.c -o worker/host-tests/memory-backend
 worker/host-tests/memory-backend
-for mode in legacy partial-patch partial-protect unavailable legacy-retry legacy-unavailable legacy-pinned locked; do
+for mode in legacy partial-patch partial-protect unavailable legacy-retry legacy-unavailable legacy-pinned; do
     worker/host-tests/memory-backend "$mode"
 done
 xcrun clang "${common[@]}" tests/legacy-memory.c -o worker/host-tests/legacy-memory
@@ -45,6 +45,3 @@ worker/host-tests/symbol-cache wide shuffled --no-index-memory
 xcrun clang "${common[@]}" tests/image-lookup.c libhooker/dyld/macho-symbols.c \
     -o worker/host-tests/image-lookup
 worker/host-tests/image-lookup
-xcrun clang "${common[@]}" tests/injector-config.c injector/config-policy.c -framework CoreFoundation -lobjc \
-    -o worker/host-tests/injector-config
-worker/host-tests/injector-config

@@ -6,7 +6,6 @@
 #include <cstring>
 #include <mach/mach_vm.h>
 #include <new>
-#include <pthread.h>
 #include <vector>
 #include "../libhooker/mem/shadowMem.h"
 #include "../libhooker/mem/threadSafety.h"
@@ -73,8 +72,6 @@ struct MockState {
     uintptr_t unreadablePage = 0;
     bool shortRead = false;
     bool pauseSucceeds = true;
-    unsigned prepares = 0;
-    bool preparedWhileLocked = false;
 };
 static MockState mock;
 static bool failAllocations;
@@ -102,19 +99,6 @@ extern "C" kern_return_t mach_vm_read_overwrite(vm_map_read_t, mach_vm_address_t
     *copied = mock.shortRead ? size - 1 : size;
     memcpy((void *)data, (const void *)address, *copied);
     return KERN_SUCCESS;
-}
-
-// 后端分段计时桩：提交在暂停前与恢复后各取一次，事务锁内调用。
-extern "C" void LHTakeBackendTimings(struct LHBackendTimings *timings) {
-    REQUIRE(LHMemoryLockHeld());
-    if (timings) *timings = LHBackendTimings{};
-}
-
-// 公开事务入口的后端预热桩：必须在取得事务锁之前调用。
-extern "C" bool LHPrepareMemory(void) {
-    ++mock.prepares;
-    if (LHMemoryLockHeld()) mock.preparedWhileLocked = true;
-    return true;
 }
 
 // 记录暂停请求，保持测试进程中的真实线程继续运行。
@@ -945,44 +929,6 @@ static void testDirtyRangeQuery(void) {
     REQUIRE(LHCommitShadowPages());
 }
 
-static void *otherThreadSeesLock(void *) {
-    return (void *)(uintptr_t)LHMemoryLockHeld();
-}
-
-// 持有者判断只对本线程成立；公开入口在加锁前预热后端，嵌套在已持锁事务中时不再预热。
-static void testTransactionPreparesOutsideLock(void) {
-    resetFixture();
-    REQUIRE(!LHMemoryLockHeld());
-    LHLockMemory();
-    REQUIRE(LHMemoryLockHeld());
-    LHLockMemory();
-    LHUnlockMemory();
-    REQUIRE(LHMemoryLockHeld());
-    pthread_t other;
-    void *otherResult = (void *)1;
-    REQUIRE(pthread_create(&other, NULL, otherThreadSeesLock, NULL) == 0);
-    REQUIRE(pthread_join(other, &otherResult) == 0);
-    REQUIRE(otherResult == NULL);
-    LHUnlockMemory();
-    REQUIRE(!LHMemoryLockHeld());
-
-    uint32_t value = 0x55667788;
-    struct LHMemoryPatch request = {memory + 32, &value, sizeof(value), NULL};
-    REQUIRE(LHPatchMemory(&request, 1) == 1);
-    REQUIRE(mock.prepares == 1 && !mock.preparedWhileLocked && mock.pauses == 1);
-    REQUIRE(!LHMemoryLockHeld());
-    REQUIRE(!memcmp(memory + 32, &value, sizeof(value)));
-    // 嵌套在已持锁事务中的公开入口不再预热（预热只发生在锁外）。
-    resetFixture();
-    value = 0x99aabbcc;
-    LHLockMemory();
-    REQUIRE(LHPatchMemory(&request, 1) == 1);
-    REQUIRE(LHMemoryLockHeld());
-    LHUnlockMemory();
-    REQUIRE(mock.prepares == 0 && !mock.preparedWhileLocked && mock.pauses == 1);
-    REQUIRE(!memcmp(memory + 32, &value, sizeof(value)));
-}
-
 // 使用真实页大小运行所有接口级回归，输出可追踪的断言总数。
 int main(void) {
     memorySize = PAGE_SIZE * 3;
@@ -1016,7 +962,6 @@ int main(void) {
     testRefreshAfterPublicationFailure();
     testPointerOnPatchedPage();
     testDirtyRangeQuery();
-    testTransactionPreparesOutsideLock();
     REQUIRE(LHCommitShadowPages());
     free(memory);
     printf("shadow memory tests passed (%u assertions)\n", checks);

@@ -26,11 +26,6 @@ extern "C" {
 
 void LHLockMemory(void);
 void LHUnlockMemory(void);
-// 当前线程是否持有事务锁。
-bool LHMemoryLockHeld(void);
-// 公开入口专用：锁外预热内存后端后再加锁；End 在释放锁后输出诊断。
-void LHBeginMemoryTransaction(void);
-void LHEndMemoryTransaction(void);
 
 void *LHReadShadowMem(void *ptr, size_t size);
 bool LHCopyMemPage(void *destination, uintptr_t page, uintptr_t offset, size_t size);

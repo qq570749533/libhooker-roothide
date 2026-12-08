@@ -11,8 +11,7 @@ extern "C" {
 
 struct LHHeaderRelay;
 // 所有接口都由现有内存事务锁串行保护；这里只预留，编码仍交给影子事务写入。
-// imageHeader 是调用者在事务锁外查得的目标镜像头（可为 0，表示不可用）；本函数不调用 dyld。
-struct LHHeaderRelay *LHPrepareHeaderRelay(uintptr_t target, uintptr_t imageHeader, size_t size, uintptr_t *address);
+struct LHHeaderRelay *LHPrepareHeaderRelay(uintptr_t target, size_t size, uintptr_t *address);
 void LHCancelHeaderRelay(struct LHHeaderRelay *relay);
 // 暂停线程后、提交任何页面前读取实际映射复核，不读取已修改的影子字节。
 bool LHValidateHeaderRelays(void);
