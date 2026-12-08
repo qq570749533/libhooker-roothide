@@ -135,6 +135,8 @@ static char *mockRealpath(const char *path, char *resolved) {
 #define realpath mockRealpath
 #ifndef LH_DYLD_TEST_SOURCE
 #define LH_DYLD_TEST_SOURCE "../libhooker/dyld/dyldSyms-modern.c"
+// 只有当前源码有段范围归属判断；shipped22 负对照沿用旧实现，不运行该用例。
+#define LH_TEST_CURRENT_DYLD_SOURCE 1
 #endif
 #include LH_DYLD_TEST_SOURCE
 #undef realpath
@@ -277,6 +279,7 @@ static void testInvalidMachO(void) {
     }
 }
 
+#if LH_TEST_CURRENT_DYLD_SOURCE
 // 地址归属只看本镜像已映射段：跳过 __PAGEZERO 与共享的 __LINKEDIT，相邻镜像和越界地址都不属于本镜像。
 static void testSymbolOwnership(void) {
     static struct {
@@ -310,9 +313,12 @@ static void testSymbolOwnership(void) {
     handle.slide = UINTPTR_MAX;
     REQUIRE(!LHSymbolBelongsToImage(&handle, (void *)(uintptr_t)(0x100000010ULL + slide)));
 }
+#endif
 
 int main(void) {
+#if LH_TEST_CURRENT_DYLD_SOURCE
     testSymbolOwnership();
+#endif
     testPresentForkHooks();
     testCacheOnlyImage();
     testDiskAlias();
