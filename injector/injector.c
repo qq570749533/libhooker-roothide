@@ -265,18 +265,22 @@ static int alphasort2(const struct dirent **a, const struct dirent **b) {
 
 // 先确定全部过滤结果，再加载管理器和插件，防止前一个插件改变后续筛选。
 static void tweaks_iterate(const ProcessContext *context) {
+    // 先扫描目录：没有插件时不读取配置、不建立策略，短命命令行进程只付一次 scandir。
+    const char *directory = TWEAKS_DIRECTORY;
+    if (!directory) return;
+    struct dirent **files = NULL;
+    int count = scandir(directory, &files, filter_dylib, alphasort2);
+    if (count < 0) { perror("scandir"); return; }
+    if (count == 0) { free(files); return; }
     CFDictionaryRef configuration = read_configuration();
     LHConfigPolicy policy = LHConfigPolicyCreate(configuration, context->bundleIdentifier, context->logicalPath);
     if (configuration) CFRelease(configuration);
     if (!LHConfigPolicyAllowsProcess(&policy)) {
+        for (int n = 0; n < count; n++) free(files[n]);
+        free(files);
         LHConfigPolicyRelease(&policy);
         return;
     }
-    const char *directory = TWEAKS_DIRECTORY;
-    if (!directory) { LHConfigPolicyRelease(&policy); return; }
-    struct dirent **files = NULL;
-    int count = scandir(directory, &files, filter_dylib, alphasort2);
-    if (count < 0) { perror("scandir"); LHConfigPolicyRelease(&policy); return; }
     size_t capacity = (size_t)count < MAX_TWEAKMANAGERS + MAX_TWEAKS ? (size_t)count : MAX_TWEAKMANAGERS + MAX_TWEAKS;
     SelectedTweak *selected = capacity ? calloc(capacity, sizeof(*selected)) : NULL;
     int selectedCount = 0, managerCount = 0, tweakCount = 0;
@@ -340,6 +344,20 @@ static void inject_process_tweaks(const ProcessContext *context, const char *pat
 }
 #endif
 
+#if !TARGET_OS_OSX && !LH_LOADER_UNIT_TEST
+// 纯 POSIX 检查插件目录是否有候选 .dylib；目录不可读时交给后续路径照旧处理。
+static bool tweak_directory_has_dylib(const char *directory) {
+    if (!directory) return false;
+    DIR *dir = opendir(directory);
+    if (!dir) return true;
+    bool found = false;
+    struct dirent *entry;
+    while (!found && (entry = readdir(dir))) found = filter_dylib(entry);
+    closedir(dir);
+    return found;
+}
+#endif
+
 #if !LH_LOADER_UNIT_TEST
 // 处理安全模式、保护准备和路径校验，再启动当前进程的插件加载。
 __attribute__((constructor)) static void injection_init(void) {
@@ -349,10 +367,14 @@ __attribute__((constructor)) static void injection_init(void) {
     if ((msSafe && atoi(msSafe) == 1) || (safe && atoi(safe) == 1)) return;
 
 #if !TARGET_OS_OSX
+    // 插件目录里一个 .dylib 都没有时直接返回，全程不初始化 CoreFoundation。
+    if (!tweak_directory_has_dylib(TWEAKS_DIRECTORY)) return;
     bool safeModeRequested = false;
-    CFBundleRef bundle = CFBundleGetMainBundle();
-    CFStringRef identifier = bundle ? CFBundleGetIdentifier(bundle) : NULL;
-    if (identifier && CFEqual(identifier, CFSTR("com.apple.springboard"))) {
+    // 按可执行路径识别 SpringBoard，避免每个进程都创建主 bundle。
+    char *executable = copy_executable_path();
+    bool isSpringBoard = executable && strcmp(executable, "/System/Library/CoreServices/SpringBoard.app/SpringBoard") == 0;
+    free(executable);
+    if (isSpringBoard) {
         void *safety = dlopen(jbroot("/usr/lib/libhooker/MobileSafety.dylib"), RTLD_NOW);
         bool (*isReady)(void) = safety ? dlsym(safety, "LHCrashGuardIsReady") : NULL;
         bool (*isRequested)(void) = safety ? dlsym(safety, "LHIsSafeModeRequested") : NULL;

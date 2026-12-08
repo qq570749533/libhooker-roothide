@@ -17,19 +17,32 @@ static struct LHImageRecord *imageRecords;
 static struct LHImageRecord **imageTail = &imageRecords;
 static pthread_mutex_t imageLock = PTHREAD_MUTEX_INITIALIZER;
 
+// libdyld 导出的路径查询只定位镜像，不像 dladdr 那样再搜索最近符号。
+extern const char *dyld_image_path_containing_address(const void *address) __attribute__((weak_import));
+
+// 每个进程都会对全部已加载镜像回调一次，这里只取路径，避免短命进程付出逐镜像符号搜索的开销。
+static const char *LHImagePath(const struct mach_header *header) {
+    if (dyld_image_path_containing_address) {
+        const char *path = dyld_image_path_containing_address(header);
+        if (path) return path;
+    }
+    Dl_info info = {0};
+    return dladdr(header, &info) ? info.dli_fname : NULL;
+}
+
 // dyld 通知期间复制路径，分配和 dyld 查询均在进入本地锁前完成。
 static void LHImageAdded(const struct mach_header *header, intptr_t slide) {
     (void)slide;
-    Dl_info info = {0};
-    if (!dladdr(header, &info) || !info.dli_fname) return;
-    size_t length = strlen(info.dli_fname);
+    const char *imagePath = LHImagePath(header);
+    if (!imagePath) return;
+    size_t length = strlen(imagePath);
     if (length > SIZE_MAX - sizeof(struct LHImageRecord) - 1) return;
     struct LHImageRecord *record = malloc(sizeof(*record) + length + 1);
     if (!record) return;
     record->header = header;
     record->next = NULL;
     record->pathSize = length + 1;
-    memcpy(record->path, info.dli_fname, record->pathSize);
+    memcpy(record->path, imagePath, record->pathSize);
     pthread_mutex_lock(&imageLock);
     *imageTail = record;
     imageTail = &record->next;
