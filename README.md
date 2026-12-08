@@ -38,7 +38,7 @@ This product includes software developed by CoolStar. 原管理器许可证完�
 
 内存后端优先使用目标进程提供的完整 `substrate_vm_protect` / `substrate_hook_memory` 接口；两者均缺失时，尝试基于进程调试权限的本地 COW 后端。仅缺一项时保持提交失败，避免混用不完整的服务接口。独立执行页中的写入器负责拷贝和恢复原权限，恢复首次失败时在返回调用页之前额外重试一次，并保留首次错误码供事务回滚。初始化失败可在后续调用中重试，成功选择后固定使用同一成对后端。持续权限恢复失败并不具备通用同页返回保证，仍列为设备验收限制。dyld SPI、旧/新共享缓存符号表、实际 C / Objective-C Hook、插件加载和 SpringBoard 安全模式仍需在目标 iOS 15 环境验证。该候选仅面向 RootHide，不把降低版本号视为普通 rootless / rootful 适配。
 
-`1.6.9-31` 回退 `1.6.9-30`：用户反馈 -30 在 iOS 15.1.1 Dopamine RootHide 上越狱后黑屏无法启动，-29 正常；引擎、加载器与安装脚本整体回到 -29 代码（不含 Filter 缓存、锁外预解析、哈希线程表、脏区间写入、新增日志与 prerm），只在 -29 原有的 `libhooker commit:` debug 日志行后追加分段耗时（暂停、刷新、校验、中继、入口、恢复、收尾）。`1.6.9-29` 降低 Hook 引擎在已注入插件的进程里的开销：线程暂停与内存后端的预热改为每进程一次（原先每个 Hook 事务都重复），引擎加载时镜像登记只记 header、路径改为查询时解析（避免与镜像数平方相关的 dyld 查询），`MSFindSymbol(NULL, …)` 对共享缓存镜像不再逐个 dlopen/dlclose、先查内存符号表再读磁盘本地符号区；提交事务新增 debug 级耗时日志（`libhooker commit:`）便于在设备上测量。`1.6.9-28` 降低每个新进程的加载开销（加载器不再强制把 Hook 引擎载入每个进程，和 ElleKit 一致；插件目录为空时加载器不初始化 CoreFoundation；镜像登记改用路径查询，不再逐镜像 dladdr），修复 Sileo 刷新时大量 mv/chown/chmod 子进程导致的卡顿。此前版本基于上游 `w2599/libhooker-roothide` 1.6.9-25（含入口覆盖分析、共享缓存索引、系统子框架 header-relay 修复），合入本 fork 的 iOS 15 镜像查找、fork-state 修复与 Configurator；Dopamine 2 内存后端沿用本 fork 的增强移植（写入器内重试权限恢复）。移植范围、回归方法和剩余限制见 [移植记录](docs/upstream-memory-port.md)。
+`1.6.9-32` 只改一处：内存后端查询页权限时 `mach_vm_region_recurse` 改用 short info（`VM_REGION_SUBMAP_SHORT_INFO_COUNT_64`），只取 `is_submap`/`protection`，不再让内核统计整个共享缓存区域的驻留/脏页；其余与 -31 相同，用于验证 refresh/targets 耗时是否下降。`1.6.9-31` 回退 `1.6.9-30`：用户反馈 -30 在 iOS 15.1.1 Dopamine RootHide 上越狱后黑屏无法启动，-29 正常；引擎、加载器与安装脚本整体回到 -29 代码（不含 Filter 缓存、锁外预解析、哈希线程表、脏区间写入、新增日志与 prerm），只在 -29 原有的 `libhooker commit:` debug 日志行后追加分段耗时（暂停、刷新、校验、中继、入口、恢复、收尾）。`1.6.9-29` 降低 Hook 引擎在已注入插件的进程里的开销：线程暂停与内存后端的预热改为每进程一次（原先每个 Hook 事务都重复），引擎加载时镜像登记只记 header、路径改为查询时解析（避免与镜像数平方相关的 dyld 查询），`MSFindSymbol(NULL, …)` 对共享缓存镜像不再逐个 dlopen/dlclose、先查内存符号表再读磁盘本地符号区；提交事务新增 debug 级耗时日志（`libhooker commit:`）便于在设备上测量。`1.6.9-28` 降低每个新进程的加载开销（加载器不再强制把 Hook 引擎载入每个进程，和 ElleKit 一致；插件目录为空时加载器不初始化 CoreFoundation；镜像登记改用路径查询，不再逐镜像 dladdr），修复 Sileo 刷新时大量 mv/chown/chmod 子进程导致的卡顿。此前版本基于上游 `w2599/libhooker-roothide` 1.6.9-25（含入口覆盖分析、共享缓存索引、系统子框架 header-relay 修复），合入本 fork 的 iOS 15 镜像查找、fork-state 修复与 Configurator；Dopamine 2 内存后端沿用本 fork 的增强移植（写入器内重试权限恢复）。移植范围、回归方法和剩余限制见 [移植记录](docs/upstream-memory-port.md)。
 
 ## 代码结构
 
@@ -65,7 +65,7 @@ This product includes software developed by CoolStar. 原管理器许可证完�
 python3 tests/test-ios15-packaging.py
 bash scripts/test-host.sh
 make package
-python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-31_iphoneos-arm64e.deb
+python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-32_iphoneos-arm64e.deb
 bash scripts/build-device-rollback.sh
 bash scripts/build-device-compat.sh
 bash scripts/build-device-image-lookup.sh
