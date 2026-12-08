@@ -141,6 +141,7 @@ class RootTableViewController: BaseTableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         if indexPath.section == 0 {
             let cell = reusableCell(withStyle: .value1, reuseIdentifier: "ValueCell")
+            cell.imageView?.image = nil
             cell.selectionStyle = .none
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.detailTextLabel?.textColor = ThemeManager.labelColour
@@ -167,6 +168,7 @@ class RootTableViewController: BaseTableViewController {
                 let cell = TweaksEnabledSwitch()
                 #endif
                 cell.textLabel?.text = String(localizationKey: "Tweaks")
+                cell.imageView?.image = SettingsIcon.make(["bolt.fill"], color: .systemGreen)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -175,6 +177,7 @@ class RootTableViewController: BaseTableViewController {
                 let cell = SettingsSwitchTableViewCell()
                 cell.textLabel?.text = String(localizationKey: "Allow tweaks in webpages")
                 cell.defaultKey = "webProcessTweaks"
+                cell.imageView?.image = SettingsIcon.make(["globe"], color: .systemBlue)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -183,6 +186,7 @@ class RootTableViewController: BaseTableViewController {
                 #if !LHC_ROOTHIDE
                 let cell = OldABIEnabledSwitch()
                 cell.textLabel?.text = String(localizationKey: "Old ABI Patch")
+                cell.imageView?.image = SettingsIcon.make(["wrench.and.screwdriver.fill", "wrench.fill"], color: .systemPink)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -202,11 +206,21 @@ class RootTableViewController: BaseTableViewController {
                 cell.textLabel?.text = String(localizationKey: key)
                 cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
                 cell.accessoryType = row == .reset ? .none : .disclosureIndicator
+                switch row {
+                case .compatibility: cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "checkmark.circle.fill"], color: .systemTeal)
+                case .defaults: cell.imageView?.image = SettingsIcon.make(["slider.horizontal.3"], color: .systemGray)
+                default: cell.imageView?.image = SettingsIcon.make(["arrow.counterclockwise"], color: .systemRed)
+                }
                 return cell
             }
         }
         let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
         cell.textLabel?.text = String(localizationKey: ["SpringBoard", "Applications", "Daemons"][indexPath.row])
+        switch indexPath.row {
+        case 0: cell.imageView?.image = SettingsIcon.make(["apps.iphone", "iphone"], color: .darkGray)
+        case 1: cell.imageView?.image = SettingsIcon.make(["square.grid.2x2.fill", "square.grid.2x2", "app.fill"], color: .systemIndigo)
+        default: cell.imageView?.image = SettingsIcon.make(["gearshape.2.fill", "gear"], color: .systemOrange)
+        }
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.accessoryType = .disclosureIndicator
         return cell
@@ -313,5 +327,33 @@ class BaseTableViewController: UITableViewController {
         }
         cell?.backgroundColor = ThemeManager.backgroundColour
         return cell ?? UITableViewCell()
+    }
+}
+
+
+/// 设置风格的彩色圆角方块图标（白色 SF Symbol 居中），按符号名+颜色缓存。
+/// iOS 13 以下没有 SF Symbols，返回 nil（不显示图标）。
+enum SettingsIcon {
+    private static var cache: [String: UIImage] = [:]
+
+    static func make(_ symbols: [String], color: UIColor) -> UIImage? {
+        guard #available(iOS 13.0, *) else { return nil }
+        let key = symbols.joined(separator: "|") + "#" + color.description
+        if let cached = cache[key] { return cached }
+        let config = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        guard let symbol = symbols.lazy.compactMap({ UIImage(systemName: $0, withConfiguration: config) }).first?
+                .withTintColor(.white, renderingMode: .alwaysOriginal) else { return nil }
+        let side: CGFloat = 29
+        let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { _ in
+            let rect = CGRect(x: 0, y: 0, width: side, height: side)
+            color.setFill()
+            UIBezierPath(roundedRect: rect, cornerRadius: 7).fill()
+            let s = symbol.size
+            let scale = min(1, 19 / max(s.width, s.height))
+            let w = s.width * scale, h = s.height * scale
+            symbol.draw(in: CGRect(x: (side - w) / 2, y: (side - h) / 2, width: w, height: h))
+        }.withRenderingMode(.alwaysOriginal)
+        cache[key] = image
+        return image
     }
 }

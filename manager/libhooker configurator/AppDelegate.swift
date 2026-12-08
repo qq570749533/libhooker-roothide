@@ -19,6 +19,9 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             "tweaksEnabled": true,
             "webProcessTweaks": true
         ])
+        if #available(iOS 13.0, *) {
+            window?.tintColor = .systemIndigo
+        }
         return true
     }
 
