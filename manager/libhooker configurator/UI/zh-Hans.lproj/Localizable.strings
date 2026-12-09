@@ -178,3 +178,14 @@
 "There is no saved denylist configuration. Every process without a rule will load tweaks again." = "没有已保存的黑名单配置。切回后所有没有规则的进程都会重新加载插件。";
 "Without Settings, tweak preference pages (PreferenceLoader) disappear." = "不允许「设置」的话，插件的设置页（PreferenceLoader）会消失。";
 "Your previous denylist configuration will be restored. The allowlist is kept for next time." = "将恢复原来的黑名单配置，白名单会保留以便下次切换。";
+
+/* 1.6.0 mode button, userspace reboot, review fixes */
+"Later" = "稍后";
+"Mode" = "模式";
+"Denylist Mode" = "黑名单模式";
+"Web Content" = "网页内容（WebContent）";
+"Could Not Reboot Userspace" = "无法重启用户空间";
+"Reboot userspace from your jailbreak app instead." = "请改用越狱 App 重启用户空间。";
+"Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then." = "重启用户空间后新模式才对所有进程生效；在此之前，已在运行的进程保持原状态。";
+"The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "默认规则被外部修改，白名单可能失效。点左上角的模式按钮修复。";
+"The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "将清空白名单（只保留屏蔽的默认规则）。已保存的黑名单配置不受影响。";

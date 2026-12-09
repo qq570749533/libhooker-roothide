@@ -8,9 +8,19 @@
 
 #import <Foundation/Foundation.h>
 #import "CoreServices.h"
+#import <spawn.h>
+#import <sys/wait.h>
+#import <errno.h>
 #if LHC_ROOTHIDE
 #import <roothide/roothide.h>
 #endif
+
+// Private libsystem_kernel SPI (xnu bsd/sys/spawn_internal.h), used by jailbreak package managers.
+#define LH_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 1
+extern int posix_spawnattr_set_persona_np(const posix_spawnattr_t *__restrict, uid_t, uint32_t);
+extern int posix_spawnattr_set_persona_uid_np(const posix_spawnattr_t *__restrict, uid_t);
+extern int posix_spawnattr_set_persona_gid_np(const posix_spawnattr_t *__restrict, gid_t);
+extern char **environ;
 
 NSString *LHRootPath(NSString *path) {
 #if LHC_ROOTHIDE
@@ -26,6 +36,27 @@ NSString *LHRootFSPath(NSString *path) {
 #else
     return path;
 #endif
+}
+
+int LHRebootUserspace(void) {
+    NSString *launchctl = LHRootPath(@"/usr/bin/launchctl");
+    if (access(launchctl.fileSystemRepresentation, X_OK) != 0) return errno ? errno : ENOENT;
+    posix_spawnattr_t attr;
+    int code = posix_spawnattr_init(&attr);
+    if (code) return code;
+    posix_spawnattr_set_persona_np(&attr, 99, LH_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    posix_spawnattr_set_persona_uid_np(&attr, 0);
+    posix_spawnattr_set_persona_gid_np(&attr, 0);
+    const char *argv[] = {"launchctl", "reboot", "userspace", NULL};
+    pid_t pid = 0;
+    code = posix_spawn(&pid, launchctl.fileSystemRepresentation, NULL, &attr, (char *const *)argv, environ);
+    posix_spawnattr_destroy(&attr);
+    if (code) return code;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return errno;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0 ? 0 : EPERM;
 }
 
 @implementation LSApplicationProxy (libhooker)

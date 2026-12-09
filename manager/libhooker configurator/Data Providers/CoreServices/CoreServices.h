@@ -15,6 +15,9 @@
 // RootHide resolves its randomized bootstrap through libroothide, never a path scan.
 FOUNDATION_EXPORT NSString * _Nonnull LHRootPath(NSString * _Nonnull path);
 FOUNDATION_EXPORT NSString * _Nonnull LHRootFSPath(NSString * _Nonnull path);
+/// Runs jbroot(/usr/bin/launchctl) reboot userspace as root (persona override; needs
+/// com.apple.private.persona-mgmt). Returns 0 once launchctl was spawned and exited 0, else an errno.
+FOUNDATION_EXPORT int LHRebootUserspace(void);
 
 @interface LSApplicationProxy : NSObject
 - (nullable NSURL *)bundleURL;

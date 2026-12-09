@@ -195,3 +195,13 @@
 "There is no saved denylist configuration. Every process without a rule will load tweaks again." = "There is no saved denylist configuration. Every process without a rule will load tweaks again.";
 "Without Settings, tweak preference pages (PreferenceLoader) disappear." = "Without Settings, tweak preference pages (PreferenceLoader) disappear.";
 "Your previous denylist configuration will be restored. The allowlist is kept for next time." = "Your previous denylist configuration will be restored. The allowlist is kept for next time.";
+
+/* 1.6.0 mode button, userspace reboot, review fixes */
+"Mode" = "Mode";
+"Denylist Mode" = "Denylist Mode";
+"Web Content" = "Web Content";
+"Could Not Reboot Userspace" = "Could Not Reboot Userspace";
+"Reboot userspace from your jailbreak app instead." = "Reboot userspace from your jailbreak app instead.";
+"Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then." = "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then.";
+"The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair.";
+"The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed.";
