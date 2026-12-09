@@ -158,24 +158,45 @@ class OldABIEnabledSwitch: LHSwitchCell {
 
 class ConfigSwitch: LHSwitchCell {
     var saveFunc: ((_ state: Bool) -> Void)?
+    /// 单击名称区域：编辑该插件备注。
+    var onTapNote: (() -> Void)?
+    /// 长按：在 Sileo 中打开该插件详情。
+    var onLongPressOpen: (() -> Void)?
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
-        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        // .subtitle 才能让 detailTextLabel（备注副标题）生效。
+        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
         // 1.5.8：长插件名不缩字，中间截断，整列字号一致。
         textLabel?.adjustsFontSizeToFitWidth = false
         textLabel?.lineBreakMode = .byTruncatingMiddle
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
+
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+        let longPress = UILongPressGestureRecognizer(target: self, action: #selector(handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.5
+        contentView.addGestureRecognizer(tap)
+        contentView.addGestureRecognizer(longPress)
     }
 
     override func prepareForReuse() {
         super.prepareForReuse()
         saveFunc = nil   // 自带的 didChange target 保留；外部回调只走 saveFunc
+        onTapNote = nil
+        onLongPressOpen = nil
+        detailTextLabel?.text = nil
     }
-    
+
+    @objc private func handleTap() { onTapNote?() }
+
+    @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onLongPressOpen?()
+    }
+
     @objc private func didChange(sender: UISwitch!) {
         Haptics.selection()
         guard let saveFunc = saveFunc else { return }

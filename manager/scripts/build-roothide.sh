@@ -69,9 +69,9 @@ Section: Tweaks
 Maintainer: Doimty
 Author: CoolStar (libhooker Configurator), Doimty (roothide port)
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-36)
-Description: Optional process and tweak configuration for libhooker on RootHide Procursus.
- This product includes software developed by CoolStar.
- Licensed for the Procursus bootstrap only.
+Description: libhooker 在 RootHide Procursus 下的可选进程与插件配置工具。
+ 本产品包含 CoolStar 开发的软件。
+ 仅限 Procursus 引导环境授权使用。
 CONTROL
 chmod 0644 "$stage/DEBIAN/control"
 xcrun lipo -archs "$staged_app/$executable"

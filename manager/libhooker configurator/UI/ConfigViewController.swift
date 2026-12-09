@@ -406,13 +406,132 @@ class ConfigViewController: UITableViewController {
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.control.lhSetOn(tweak.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
+        // 备注副标题：有备注显示灰色小字，无备注清空。
+        let note = Self.notesCache[Self.noteKey(for: tweak)] ?? ""
+        cell.detailTextLabel?.text = note.isEmpty ? nil : note
+        cell.detailTextLabel?.textColor = .lhSecondaryLabel
+        cell.detailTextLabel?.font = LH.Font.subtitle
         cell.saveFunc = { [weak self] state in
             guard let self = self, self.isInteractive,
                   let index = self.tweaksList.firstIndex(where: { $0.name == tweak.name }) else { return }
             self.tweaksList[index].state = state
             self.save()
         }
+        cell.onTapNote = { [weak self] in self?.editNote(for: tweak) }
+        cell.onLongPressOpen = { [weak self] in self?.openInSileo(for: tweak) }
         return cell
+    }
+
+    // MARK: - 备注与包映射（跨进程配置页共享，独立 plist 持久化）
+
+    /// 备注独立偏好文件，不写入 libhooker 引擎主偏好。
+    private static let notesURL: URL = {
+        let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.notes.plist")
+        return URL(fileURLWithPath: path)
+    }()
+    private static var notesCache: [String: String] = {
+        (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
+    }()
+    /// dylib / plist 基名 -> 软件包 id（惰性构建，整 App 共享一份）。
+    private static var baseNameToPackage: [String: String]?
+
+    private static func loadPackageMap() -> [String: String] {
+        if let cached = baseNameToPackage { return cached }
+        var map: [String: String] = [:]
+        let infoDir = PackageListManager.shared.dpkgDir().appendingPathComponent("info")
+        let fm = FileManager.default
+        if let files = try? fm.contentsOfDirectory(atPath: infoDir.path) {
+            for file in files where file.hasSuffix(".list") {
+                var pid = String(file.dropLast(5))
+                if let colon = pid.firstIndex(of: ":") { pid = String(pid[..<colon]) }
+                guard !pid.isEmpty else { continue }
+                let listPath = infoDir.appendingPathComponent(file)
+                let list = (try? String(contentsOf: listPath, encoding: .utf8)) ?? ""
+                for line in list.components(separatedBy: .newlines) {
+                    let base = (line as NSString).lastPathComponent
+                    guard !base.isEmpty else { continue }
+                    let key: String?
+                    if base.hasSuffix(".dylib") {
+                        key = String(base.dropLast(6))
+                    } else if base.hasSuffix(".plist") {
+                        key = String(base.dropLast(6))
+                    } else {
+                        continue
+                    }
+                    if let key = key, map[key] == nil { map[key] = pid }
+                }
+            }
+        }
+        baseNameToPackage = map
+        return map
+    }
+
+    /// 按 dylib 全名查软件包 id；查不到返回 nil。
+    private static func packageID(forDylibName name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
+        return loadPackageMap()[base]
+    }
+
+    /// 备注键：包 id 优先，显示名兜底（插件未在包管理器登记时仍可存备注）。
+    private static func noteKey(for tweak: TweakConfig) -> String {
+        if let pid = packageID(forDylibName: tweak.name) { return pid }
+        return tweak.displayName
+    }
+
+    private func persistNotes() {
+        do {
+            let data = try PropertyListSerialization.data(fromPropertyList: Self.notesCache, format: .binary, options: 0)
+            try data.write(to: Self.notesURL, options: .atomic)
+        } catch {
+            showPreferenceError()
+        }
+    }
+
+    private func editNote(for tweak: TweakConfig) {
+        guard isInteractive else { return }
+        let key = Self.noteKey(for: tweak)
+        let current = Self.notesCache[key] ?? ""
+        let alert = UIAlertController(title: tweak.displayName,
+                                      message: "设置该插件备注（留空清除）",
+                                      preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = current
+            field.placeholder = "备注"
+        }
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+            guard let self = self else { return }
+            let newValue = alert.textFields?.first?.text ?? ""
+            if newValue.isEmpty { Self.notesCache.removeValue(forKey: key) }
+            else { Self.notesCache[key] = newValue }
+            self.persistNotes()
+            self.refreshNoteRow(for: tweak)
+        })
+        present(alert, animated: true)
+    }
+
+    private func refreshNoteRow(for tweak: TweakConfig) {
+        guard let index = tweaksList.firstIndex(where: { $0.name == tweak.name }), isViewLoaded else { return }
+        tableView.reloadRows(at: [IndexPath(row: index, section: 2)], with: .automatic)
+    }
+
+    private func openInSileo(for tweak: TweakConfig) {
+        guard let pid = Self.packageID(forDylibName: tweak.name) else {
+            showSimpleAlert(title: "无法打开", message: "未在包管理器中登记该插件，无法跳转到 Sileo。")
+            return
+        }
+        guard let url = URL(string: "sileo://package/\(pid)") else { return }
+        UIApplication.shared.open(url, options: [:]) { [weak self] success in
+            guard !success else { return }
+            self?.showSimpleAlert(title: "无法打开", message: "未安装 Sileo，或无法跳转该插件。")
+        }
+    }
+
+    private func showSimpleAlert(title: String, message: String) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        present(alert, animated: true)
     }
 
     /// 1.5.8：插件行图标——选中品牌紫，未选中灰（以前颜色参数被忽略，全是紫色）。
@@ -576,6 +695,8 @@ class ConfigViewController: UITableViewController {
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
             .sorted {
+                // 启用（开启）置顶、禁用在后；同一组内按显示名字母序，name 兜底。
+                if $0.state != $1.state { return $0.state && !$1.state }
                 let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
                 return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
             }
