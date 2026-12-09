@@ -26,6 +26,8 @@ class RootTableViewController: BaseTableViewController {
     private let moreSection = -1
     #endif
     private let titleLabel = UILabel()
+    /// 顶栏背景与小标题共用的淡入进度（0 = 透明，1 = 不透明），量化后才重设外观。
+    private var barProgress: CGFloat = -1
     private var preferencesReady = false
     private var refreshing = false
     private var refreshPending = false
@@ -46,15 +48,15 @@ class RootTableViewController: BaseTableViewController {
         // 1.5.6：首页不显示大标题（头图已有名字）；顶栏透明，头图滑出后淡入小标题。
         navigationItem.largeTitleDisplayMode = .never
         titleLabel.text = "libhooker"
-        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.font = LHFont.scaled(17, .semibold, style: .headline)
+        titleLabel.lhAdjustsFontForContentSize()
+        titleLabel.textColor = ThemeManager.labelColour
+        titleLabel.sizeToFit()
         titleLabel.alpha = 0
         navigationItem.titleView = titleLabel
-        if #available(iOS 13.0, *) {
-            let clear = UINavigationBarAppearance()
-            clear.configureWithTransparentBackground()
-            navigationItem.scrollEdgeAppearance = clear
-            if #available(iOS 15.0, *) { navigationItem.compactScrollEdgeAppearance = clear }
-        }
+        // 1.5.7：iOS 13/14 的 scrollEdgeAppearance 只对大标题生效，所以 standard/compact/scrollEdge
+        // 全部由 updateScrollChrome() 按同一进度插值；iOS 12 保持系统默认顶栏（降级）。
+        updateScrollChrome()
         #endif
         tweaksObserver = NotificationCenter.default.addObserver(forName: Notification.Name("tweaksEnabled"),
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -133,12 +135,49 @@ class RootTableViewController: BaseTableViewController {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
     }
 
-    @objc func scrollViewDidScroll(_ scrollView: UIScrollView) {
+    // iOS 17+ SDK 把 UITableViewController.scrollViewDidScroll 公开为 open，必须 override；
+    // 旧系统上父类未必实现，先检查再调 super，避免 unrecognized selector。
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if UITableViewController.instancesRespond(to: #selector(UIScrollViewDelegate.scrollViewDidScroll(_:))) {
+            super.scrollViewDidScroll(scrollView)
+        }
         #if LHC_ROOTHIDE
-        guard let hero = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) else { titleLabel.alpha = 1; return }
-        let heroBottom = hero.frame.maxY - scrollView.contentOffset.y - scrollView.adjustedContentInset.top
-        titleLabel.alpha = max(0, min(1, (40 - heroBottom) / 40))
+        updateScrollChrome()
         #endif
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        #if LHC_ROOTHIDE
+        updateScrollChrome()
+        #endif
+    }
+
+    /// 头图底边滑到顶栏下 40pt 内时，小标题与顶栏背景按同一 alpha 从 0 渐变到 1。
+    private func updateScrollChrome() {
+        guard isViewLoaded else { return }
+        var progress: CGFloat = 0
+        if tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
+            let hero = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+            let heroBottom = hero.maxY - tableView.contentOffset.y - tableView.adjustedContentInset.top
+            progress = max(0, min(1, (40 - heroBottom) / 40))
+        }
+        titleLabel.alpha = progress
+        let quantized = (progress * 20).rounded() / 20
+        guard quantized != barProgress else { return }
+        barProgress = quantized
+        if #available(iOS 13.0, *) {
+            let appearance = UINavigationBarAppearance()
+            appearance.configureWithTransparentBackground()
+            if quantized > 0 {
+                appearance.backgroundColor = UIColor.lhFaded(.systemGroupedBackground, by: 0.94 * quantized)
+                appearance.shadowColor = UIColor.lhFaded(.separator, by: quantized)
+            }
+            navigationItem.standardAppearance = appearance
+            navigationItem.compactAppearance = appearance
+            navigationItem.scrollEdgeAppearance = appearance
+            if #available(iOS 15.0, *) { navigationItem.compactScrollEdgeAppearance = appearance }
+        }
     }
 
     private var tweaksEnabled: Bool {
@@ -151,6 +190,7 @@ class RootTableViewController: BaseTableViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        titleLabel.sizeToFit()
         tableView.reloadData()
     }
 
@@ -199,6 +239,7 @@ class RootTableViewController: BaseTableViewController {
         if indexPath.section == 0 {
             let cell = reusableCell(withStyle: .default, reuseIdentifier: "HeroCell", cellClass: StatusHeroCell.self)
             cell.selectionStyle = .none
+            (cell as? StatusHeroCell)?.alignToGroups(in: tableView)
             (cell as? StatusHeroCell)?.configure(version: DeviceInfo.shared.libhookerVersion(),
                                                  enabled: tweaksEnabled,
                                                  jailbreak: DeviceInfo.shared.getJailbreakName(),
@@ -209,6 +250,7 @@ class RootTableViewController: BaseTableViewController {
         if indexPath.section == 1 {
             let cell = reusableCell(withStyle: .default, reuseIdentifier: "TilesCell", cellClass: ToggleTilesCell.self)
             cell.selectionStyle = .none
+            (cell as? ToggleTilesCell)?.alignToGroups(in: tableView)
             (cell as? ToggleTilesCell)?.presentVC = self
             (cell as? ToggleTilesCell)?.reload()
             return cell
@@ -219,6 +261,8 @@ class RootTableViewController: BaseTableViewController {
             cell.textLabel?.text = String(localizationKey: row == .reset ? "Reset Configuration" : "Default Configuration")
             cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
             cell.textLabel?.font = LHFont.body()
+            cell.textLabel?.lhAdjustsFontForContentSize()
+            cell.accessoryView = nil
             cell.accessoryType = row == .reset ? .none : .disclosureIndicator
             cell.imageView?.image = row == .reset ? SettingsIcon.make(["arrow.counterclockwise"], color: .systemRed)
                                                   : SettingsIcon.make(["slider.horizontal.3"], color: .systemGray)
@@ -272,6 +316,7 @@ class RootTableViewController: BaseTableViewController {
                 }
                 cell.textLabel?.text = String(localizationKey: key)
                 cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
+                cell.accessoryView = nil
                 cell.accessoryType = row == .reset ? .none : .disclosureIndicator
                 switch row {
                 case .compatibility: cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "checkmark.circle.fill"], color: .systemTeal)
@@ -286,6 +331,9 @@ class RootTableViewController: BaseTableViewController {
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
         cell.textLabel?.font = LHFont.body()
         cell.detailTextLabel?.font = LHFont.body()
+        cell.textLabel?.lhAdjustsFontForContentSize()
+        cell.detailTextLabel?.lhAdjustsFontForContentSize()
+        cell.accessoryView = nil
         switch indexPath.row {
         case 0:
             cell.detailTextLabel?.text = ConfigSummary.isCustomized(.SpringBoard) ? String(localizationKey: "Customized") : nil
@@ -590,8 +638,7 @@ extension UIColor {
 
 /// 1.5.6 首页头图：图标同色渐变卡片 + libhooker 图标 + 版本 + 注入状态 + 越狱/系统信息。
 final class StatusHeroCell: UITableViewCell {
-    private let card = UIView()
-    private let gradient = CAGradientLayer()
+    private let card = GradientView()
     private let glow = UIView()
     private let logoView = UIImageView()
     private let titleLabel = UILabel()
@@ -610,12 +657,12 @@ final class StatusHeroCell: UITableViewCell {
         card.layer.cornerRadius = 22
         if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
         card.clipsToBounds = true
-        gradient.colors = [UIColor(lhHex: 0x9B4FE9).cgColor, UIColor(lhHex: 0x6A55EE).cgColor, UIColor(lhHex: 0x2D5BEC).cgColor]
-        gradient.startPoint = CGPoint(x: 0, y: 0)
-        gradient.endPoint = CGPoint(x: 1, y: 1)
-        card.layer.addSublayer(gradient)
+        card.gradientLayer.colors = [UIColor(lhHex: 0x9B4FE9).cgColor, UIColor(lhHex: 0x6A55EE).cgColor, UIColor(lhHex: 0x2D5BEC).cgColor]
+        card.gradientLayer.startPoint = CGPoint(x: 0, y: 0)
+        card.gradientLayer.endPoint = CGPoint(x: 1, y: 1)
         glow.backgroundColor = UIColor.white.withAlphaComponent(0.07)
         glow.layer.cornerRadius = 110
+        glow.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(glow)
 
         logoView.translatesAutoresizingMaskIntoConstraints = false
@@ -638,6 +685,7 @@ final class StatusHeroCell: UITableViewCell {
         titleLabel.font = LHFont.scaled(26, .bold)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .center
+        titleLabel.lhAdjustsFontForContentSize()
 
         versionChip.font = LHFont.monoDigits(13, .semibold)
         versionChip.textColor = .white
@@ -653,8 +701,8 @@ final class StatusHeroCell: UITableViewCell {
             chip.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
         }
         for chip in [versionChip, statusChip, jailbreakChip, systemChip] {
-            chip.layer.masksToBounds = true
             chip.setContentCompressionResistancePriority(.required, for: .vertical)
+            chip.lhAdjustsFontForContentSize()
         }
         let chipsRow = UIStackView(arrangedSubviews: [versionChip, statusChip])
         chipsRow.spacing = 8
@@ -672,10 +720,14 @@ final class StatusHeroCell: UITableViewCell {
         card.addSubview(stack)
         contentView.addSubview(card)
         NSLayoutConstraint.activate([
-            card.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            card.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            card.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            card.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             card.topAnchor.constraint(equalTo: contentView.topAnchor),
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            glow.widthAnchor.constraint(equalToConstant: 220),
+            glow.heightAnchor.constraint(equalToConstant: 220),
+            glow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: 60),
+            glow.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: 80),
             logoShadow.widthAnchor.constraint(equalToConstant: 62),
             logoShadow.heightAnchor.constraint(equalToConstant: 62),
             logoView.leadingAnchor.constraint(equalTo: logoShadow.leadingAnchor),
@@ -692,14 +744,7 @@ final class StatusHeroCell: UITableViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        gradient.frame = card.bounds
-        glow.frame = CGRect(x: card.bounds.width - 160, y: card.bounds.height - 140, width: 220, height: 220)
-        CATransaction.commit()
-        for chip in [versionChip, statusChip, jailbreakChip, systemChip] {
-            chip.layer.cornerRadius = chip.bounds.height / 2   // 胶囊
-        }
+        GroupDecoration.hideSeparators(in: self)
     }
 
     func configure(version: String, enabled: Bool, jailbreak: String, system: String) {
@@ -735,8 +780,8 @@ final class ToggleTilesCell: UITableViewCell {
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            row.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
             row.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 2),
             row.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2)
         ])
@@ -745,31 +790,94 @@ final class ToggleTilesCell: UITableViewCell {
     }
 
     func reload() { tweaks.reload(); web.reload() }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        GroupDecoration.hideSeparators(in: self)
+    }
 }
 
-final class ToggleTile: UIView {
+/// 1.5.7：头图和开关卡片这两种「无背景」单元格的边距与分隔线处理。
+enum GroupDecoration {
+    /// 卡片约束在 contentView.layoutMarginsGuide 上。insetGrouped 下单元格本身已缩进到分组边缘，
+    /// 左右边距置 0 才与下面的圆角分组对齐；普通 grouped（iOS 12）沿用表格边距，不再贴屏幕边。
+    static func align(_ cell: UITableViewCell, in tableView: UITableView) {
+        var insetGrouped = false
+        if #available(iOS 13.0, *) { insetGrouped = tableView.style == .insetGrouped }
+        cell.contentView.preservesSuperviewLayoutMargins = !insetGrouped
+        if insetGrouped {
+            cell.contentView.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+        }
+    }
+
+    /// 单行分区在 grouped 样式下仍会画出上下整宽分隔线；这两类卡片单元格不需要任何分隔线。
+    static func hideSeparators(in cell: UITableViewCell) {
+        for view in cell.subviews where String(describing: type(of: view)).contains("SeparatorView") {
+            view.isHidden = true
+        }
+    }
+}
+
+extension StatusHeroCell {
+    func alignToGroups(in tableView: UITableView) { GroupDecoration.align(self, in: tableView) }
+}
+
+extension ToggleTilesCell {
+    func alignToGroups(in tableView: UITableView) { GroupDecoration.align(self, in: tableView) }
+}
+
+extension UIColor {
+    /// 深浅色动态颜色按比例降低其自身透明度（保留语义色原有的 alpha）。
+    @available(iOS 13.0, *)
+    static func lhFaded(_ color: UIColor, by factor: CGFloat) -> UIColor {
+        UIColor { traits in
+            let resolved = color.resolvedColor(with: traits)
+            return resolved.withAlphaComponent(resolved.cgColor.alpha * factor)
+        }
+    }
+}
+
+extension UILabel {
+    /// 字体经 UIFontMetrics 缩放的标签：系统字号改变时自动更新（iOS 11+）。
+    func lhAdjustsFontForContentSize() {
+        if #available(iOS 11.0, *) { adjustsFontForContentSizeCategory = true }
+    }
+}
+
+/// 渐变直接作为视图的 layer，随视图尺寸自动更新，不再依赖父视图 layoutSubviews 读到的过期 bounds。
+class GradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+}
+
+final class ToggleTile: UIView, UIGestureRecognizerDelegate {
     private let key: String
     private let toggle = UISwitch()
+    private let spokenTitle: String
     var onError: (() -> Void)?
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     init(symbol: String, title: String, subtitle: String, key: String) {
         self.key = key
+        spokenTitle = String(localizationKey: title) + ", " + String(localizationKey: subtitle)
         super.init(frame: .zero)
         if #available(iOS 13.0, *) { backgroundColor = .secondarySystemGroupedBackground } else { backgroundColor = .white }
         layer.cornerRadius = 20
         if #available(iOS 13.0, *) { layer.cornerCurve = .continuous }
-        let icon = UIImageView(image: SettingsIcon.make([symbol], color: .systemGreen, side: 34, corner: 10))
+        // 小图标统一渲染为品牌紫渐变（只有 .systemRed 走红色），参数写明实际颜色。
+        let icon = UIImageView(image: SettingsIcon.make([symbol], color: SettingsIcon.brandTop, side: 34, corner: 10))
         let titleLabel = UILabel()
         titleLabel.text = String(localizationKey: title)
         titleLabel.font = LHFont.scaled(15, .semibold)
         titleLabel.adjustsFontSizeToFitWidth = true
         titleLabel.minimumScaleFactor = 0.8
+        titleLabel.lhAdjustsFontForContentSize()
         let subLabel = UILabel()
         subLabel.text = String(localizationKey: subtitle)
         subLabel.font = LHFont.scaled(12, .regular)
         subLabel.textColor = .lhSecondaryLabel
+        subLabel.lhAdjustsFontForContentSize()
         toggle.addTarget(self, action: #selector(changed), for: .valueChanged)
         for v in [icon, titleLabel, subLabel, toggle] as [UIView] {
             v.translatesAutoresizingMaskIntoConstraints = false
@@ -790,11 +898,47 @@ final class ToggleTile: UIView {
             subLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
         ])
-        isAccessibilityElement = false
-        toggle.accessibilityLabel = titleLabel.text
+        // 1.5.7：整张卡片可点；无障碍合并为一个元素，读作「插件, 所有进程, 开」。
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tileTapped))
+        tap.delegate = self
+        addGestureRecognizer(tap)
+        isAccessibilityElement = true
+        accessibilityLabel = spokenTitle
     }
 
     func reload() { toggle.isOn = LHUserDefaults.standard.bool(forKey: key) }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { toggle.accessibilityTraits }   // 继承 UISwitch 的开关语义
+        set { }
+    }
+
+    override var accessibilityValue: String? {
+        get { toggle.accessibilityValue }
+        set { }
+    }
+
+    override func accessibilityActivate() -> Bool { flip() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // 点在开关本身上时交给 UISwitch，避免切换两次。
+        !(touch.view?.isDescendant(of: toggle) ?? false)
+    }
+
+    @objc private func tileTapped() { flip() }
+
+    /// 与直接拨动开关走同一个保存路径 changed()；所在单元格被禁用（设置未就绪）时不响应。
+    @discardableResult private func flip() -> Bool {
+        var view: UIView? = self
+        while let current = view {
+            if !current.isUserInteractionEnabled { return false }
+            view = current.superview
+        }
+        guard toggle.isEnabled else { return false }
+        toggle.setOn(!toggle.isOn, animated: true)
+        changed()
+        return true
+    }
 
     @objc private func changed() {
         Haptics.selection()
@@ -858,13 +1002,15 @@ final class ProcessHeaderView: UIView {
         nameLabel.textAlignment = .center
         nameLabel.adjustsFontSizeToFitWidth = true
         nameLabel.minimumScaleFactor = 0.7
+        nameLabel.lhAdjustsFontForContentSize()
         idLabel.font = LHFont.footnote()
         idLabel.textColor = .lhSecondaryLabel
         idLabel.textAlignment = .center
         idLabel.lineBreakMode = .byTruncatingMiddle
+        idLabel.lhAdjustsFontForContentSize()
         badge.font = LHFont.scaled(12, .semibold, style: .caption1)
         badge.insets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-        badge.clipsToBounds = true
+        badge.lhAdjustsFontForContentSize()
         let stack = UIStackView(arrangedSubviews: [iconView, nameLabel, idLabel, badge])
         stack.axis = .vertical
         stack.alignment = .center
@@ -873,19 +1019,18 @@ final class ProcessHeaderView: UIView {
         stack.setCustomSpacing(10, after: idLabel)
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        let stackBottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
+        stackBottom.priority = UILayoutPriority(999)   // 自适应前的临时 frame 偏矮时不报约束冲突
         NSLayoutConstraint.activate([
             iconView.widthAnchor.constraint(equalToConstant: 84),
             iconView.heightAnchor.constraint(equalToConstant: 84),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -20),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor)
+            // 1.5.7：上下边距撑起高度，由 ConfigViewController 用 systemLayoutSizeFitting 自适应。
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
+            stackBottom
         ])
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        badge.layer.cornerRadius = badge.bounds.height / 2
     }
 
     func configure(service: LaunchService, badgeText: String, badgeColor: UIColor) {
@@ -915,7 +1060,26 @@ final class ProcessHeaderView: UIView {
 }
 
 final class PaddedLabel: UILabel {
-    var insets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9)
+    var insets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9) {
+        didSet { invalidateIntrinsicContentSize() }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.masksToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        layer.masksToBounds = true
+    }
+
+    /// 胶囊圆角在自身布局时按当前高度设置，首帧和动态字体变化后都正确。
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layer.cornerRadius = bounds.height / 2
+    }
+
     override func drawText(in rect: CGRect) { super.drawText(in: rect.inset(by: insets)) }
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize

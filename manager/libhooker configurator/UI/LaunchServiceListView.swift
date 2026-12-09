@@ -29,7 +29,11 @@ class LaunchServiceListView: BaseTableViewController {
     private var otherServices: [LaunchService] = []
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
     private let segment = UISegmentedControl(items: ["", ""])
-    private var showCustomized = true
+    private var showCustomized = false   // 1.5.7：首次默认「全部」，之后记住上次选择
+    /// 记在 App 自己的标准 defaults 里（界面状态），不写入 libhooker 偏好。
+    private var segmentDefaultsKey: String {
+        "LHCListShowsCustomized." + (serviceFilter == .apps ? "apps" : "daemons")
+    }
     private var sectionLists: [[LaunchService]] {
         if customizedServices.isEmpty || !showCustomized { return [visibleServices] }
         return [customizedServices]
@@ -71,7 +75,8 @@ class LaunchServiceListView: BaseTableViewController {
         super.viewDidLoad()
         title = String(localizationKey: serviceFilter == .apps ? "Applications" : "Daemons")
         navigationItem.largeTitleDisplayMode = .never
-        segment.selectedSegmentIndex = 0
+        showCustomized = UserDefaults.standard.object(forKey: segmentDefaultsKey) as? Bool ?? false
+        segment.selectedSegmentIndex = showCustomized ? 0 : 1
         segment.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
         updateSegmentHeader()
         searchController.loadViewIfNeeded()
@@ -120,8 +125,11 @@ class LaunchServiceListView: BaseTableViewController {
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
         cell.textLabel?.font = LHFont.scaled(17, .medium)
         cell.detailTextLabel?.font = LHFont.footnote()
+        cell.textLabel?.lhAdjustsFontForContentSize()
+        cell.detailTextLabel?.lhAdjustsFontForContentSize()
         if let chip = StatusChip.make(for: service) {
-            cell.accessoryView = chip
+            // 1.5.7：胶囊与 > 箭头放在同一个 accessory 里，可点击提示与其他行一致。
+            cell.accessoryView = StatusChip.accessory(with: chip)
             cell.accessoryType = .none
         } else {
             cell.accessoryView = nil
@@ -150,6 +158,7 @@ class LaunchServiceListView: BaseTableViewController {
     @objc private func segmentChanged() {
         Haptics.selection()
         showCustomized = segment.selectedSegmentIndex == 0
+        UserDefaults.standard.set(showCustomized, forKey: segmentDefaultsKey)
         tableView.reloadData()
     }
 
@@ -164,16 +173,32 @@ class LaunchServiceListView: BaseTableViewController {
         segment.setTitle(String(localizationKey: "Customized Only") + " \(customizedServices.count)", forSegmentAt: 0)
         segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
         if tableView.tableHeaderView?.subviews.first !== segment {
+            // 宽度为 0（尚未布局）时也不冲突：trailing/bottom 取 999，表格布局后会把表头拉到正确宽度。
             let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 48))
             segment.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(segment)
+            let trailing = segment.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor)
+            trailing.priority = UILayoutPriority(999)
+            let bottom = segment.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8)
+            bottom.priority = UILayoutPriority(999)
             NSLayoutConstraint.activate([
                 segment.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
-                segment.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor),
+                trailing,
                 segment.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
+                bottom,
                 segment.heightAnchor.constraint(equalToConstant: 32)
             ])
             header.preservesSuperviewLayoutMargins = true
+            tableView.tableHeaderView = header
+        }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // 表头在 tableView 宽度确定后再对齐一次宽度。
+        if let header = tableView.tableHeaderView, header.subviews.first === segment,
+           tableView.bounds.width > 0, header.frame.width != tableView.bounds.width {
+            header.frame.size.width = tableView.bounds.width
             tableView.tableHeaderView = header
         }
     }
@@ -408,6 +433,7 @@ enum StatusChip {
         let label = PaddedLabel()
         label.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
         label.font = LHFont.scaled(12, .semibold, style: .caption1)
+        label.lhAdjustsFontForContentSize()
         label.text = String(localizationKey: off ? "Tweaks Off" : "Customized")
         let color: UIColor = off ? .systemRed : .lhAccent
         label.textColor = color
@@ -417,5 +443,25 @@ enum StatusChip {
         label.layer.cornerRadius = label.frame.height / 2
         label.layer.masksToBounds = true
         return label
+    }
+
+    /// 胶囊 + 系统样式的 > 箭头，作为一个 accessoryView。iOS 12 无 SF Symbols 时只显示胶囊。
+    static func accessory(with chip: UIView) -> UIView {
+        guard #available(iOS 13.0, *),
+              let chevron = UIImage(systemName: "chevron.right",
+                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)) else {
+            return chip
+        }
+        let arrow = UIImageView(image: chevron.imageFlippedForRightToLeftLayoutDirection())
+        arrow.tintColor = .tertiaryLabel
+        arrow.sizeToFit()
+        let spacing: CGFloat = 8
+        let height = max(chip.frame.height, arrow.frame.height)
+        let container = UIView(frame: CGRect(x: 0, y: 0, width: chip.frame.width + spacing + arrow.frame.width, height: height))
+        chip.frame.origin = CGPoint(x: 0, y: (height - chip.frame.height) / 2)
+        arrow.frame.origin = CGPoint(x: chip.frame.maxX + spacing, y: (height - arrow.frame.height) / 2)
+        container.addSubview(chip)
+        container.addSubview(arrow)
+        return container
     }
 }

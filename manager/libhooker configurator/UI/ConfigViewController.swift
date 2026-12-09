@@ -28,7 +28,9 @@ class ConfigViewController: UITableViewController {
     private var lastCompletedRefresh: TimeInterval = 0
     private var foregroundObserver: NSObjectProtocol?
     private let scanQueue = DispatchQueue(label: "libhooker.tweak-list", qos: .userInitiated)
-    private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 196))
+    private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 176))
+    /// 顶栏小标题：头部离开后淡入。title 本身保留，给下一级页面的返回按钮用。
+    private let titleLabel = UILabel()
 
     deinit {
         if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
@@ -36,6 +38,8 @@ class ConfigViewController: UITableViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        titleLabel.sizeToFit()
+        view.setNeedsLayout()
         tableView.reloadData()
     }
 
@@ -49,8 +53,16 @@ class ConfigViewController: UITableViewController {
                                                                action: #selector(useInheritedConfiguration))
         }
         if launchService != nil {
-            // 1.5.6：头部居中显示大图标和名称，顶栏不再重复标题。
-            navigationItem.title = nil
+            // 1.5.6：头部居中显示大图标和名称，顶栏不重复标题。
+            // 1.5.7：保留 title（返回按钮），用透明 titleView 隐藏，下滑离开头部后淡入。
+            titleLabel.text = launchService?.name
+            titleLabel.font = LHFont.scaled(17, .semibold, style: .headline)
+            titleLabel.lhAdjustsFontForContentSize()
+            titleLabel.textColor = ThemeManager.labelColour
+            titleLabel.lineBreakMode = .byTruncatingTail
+            titleLabel.sizeToFit()
+            titleLabel.alpha = 0
+            navigationItem.titleView = titleLabel
             tableView.tableHeaderView = headerView
             updateHeader()
         }
@@ -93,6 +105,44 @@ class ConfigViewController: UITableViewController {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        sizeHeaderToFit()
+        updateTitleAlpha()
+    }
+
+    /// 表头高度按内容自适应（动态字体、长名称），宽度跟随表格。
+    private func sizeHeaderToFit() {
+        guard tableView.tableHeaderView === headerView else { return }
+        let width = tableView.bounds.width
+        guard width > 0 else { return }
+        let fitting = headerView.systemLayoutSizeFitting(CGSize(width: width, height: 0),
+                                                         withHorizontalFittingPriority: .required,
+                                                         verticalFittingPriority: .fittingSizeLevel)
+        let height = ceil(fitting.height)
+        guard height > 0 else { return }
+        if headerView.frame.width != width || abs(headerView.frame.height - height) > 0.5 {
+            headerView.frame = CGRect(x: 0, y: 0, width: width, height: height)
+            tableView.tableHeaderView = headerView
+        }
+    }
+
+    // iOS 17+ SDK 把 UITableViewController.scrollViewDidScroll 公开为 open，必须 override；
+    // 旧系统上父类未必实现，先检查再调 super，避免 unrecognized selector。
+    override func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if UITableViewController.instancesRespond(to: #selector(UIScrollViewDelegate.scrollViewDidScroll(_:))) {
+            super.scrollViewDidScroll(scrollView)
+        }
+        updateTitleAlpha()
+    }
+
+    /// 与首页相同：头部底边进入顶栏下 40pt 内时小标题从 0 淡入到 1。
+    private func updateTitleAlpha() {
+        guard navigationItem.titleView === titleLabel else { return }
+        let headerBottom = headerView.frame.maxY - tableView.contentOffset.y - tableView.adjustedContentInset.top
+        titleLabel.alpha = max(0, min(1, (40 - headerBottom) / 40))
+    }
+
     private func updateHeader() {
         guard let service = launchService else { return }
         let text: String
@@ -109,6 +159,7 @@ class ConfigViewController: UITableViewController {
             text = String(localizationKey: "Inherited"); color = .systemGray
         }
         headerView.configure(service: service, badgeText: text, badgeColor: color)
+        view.setNeedsLayout()
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
