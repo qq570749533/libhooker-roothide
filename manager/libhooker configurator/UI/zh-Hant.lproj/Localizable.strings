@@ -60,3 +60,9 @@
 "All Processes" = "所有進程";
 "Webpage Tweaks" = "網頁插件";
 "Customized Only" = "已自訂";
+
+/* 1.5.8 Credits */
+"Credits" = "作者";
+"Credits Original Author Role" = "libhooker 原作者";
+"Credits Configurator Role" = "Configurator 移植與維護";
+"Ok" = "好";

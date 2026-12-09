@@ -74,7 +74,6 @@
 "With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes." = "Allow loads only selected tweaks. Deny skips selected tweaks. Turn off custom selection to use each tweak's normal scope.";
 "No tweak dylibs were found. An empty Allow list permits no tweaks." = "No tweaks found. An empty Allow list loads no tweaks.";
 "Could not read the installed tweak list:" = "Could not read the tweak list:";
-"Settings are saved when edited. Restart the target app to apply them. For SpringBoard, respring. For a userspace reboot, use Dopamine. Running processes do not reload these settings live." = "Settings save automatically. Reopen the target app, or respring / reboot userspace through Dopamine to apply them.";
 "The global Tweaks switch disables all tweak injection. Webpage tweaks also require this switch. Changes take effect when each process restarts." = "Turn off to skip tweaks in all processes. Changes apply when each process restarts.";
 "Could Not Save or Read Settings" = "Could Not Save or Read Settings";
 "Settings could not be read or saved. Check the preference file's permissions or contents, then try again. Failed edits are reverted." = "Settings could not be read or saved. Check the preference file's permissions or contents, then try again. Failed edits are reverted.";
@@ -116,3 +115,8 @@
 "All Processes" = "All Processes";
 "Webpage Tweaks" = "Webpage Tweaks";
 "Customized Only" = "Customized";
+
+/* 1.5.8 Credits */
+"Credits" = "Credits";
+"Credits Original Author Role" = "Original author";
+"Credits Configurator Role" = "Configurator port & maintenance";

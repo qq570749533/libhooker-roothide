@@ -41,9 +41,14 @@ executable paths cannot be configured and are counted as skipped.
 Settings save as they are edited. Opening the app or a configuration screen only
 reads preferences and registers in-memory defaults. The Global Tweaks switch
 writes a preference and needs no setuid helper. RootHide uses no helper or app
-commands for respring, ldrestart, or userspace reboot. The Apply dialog instructs
-the user to restart the target app or respring SpringBoard. Use Dopamine for a
-userspace reboot. Running processes do not reload these settings live.
+commands for respring, ldrestart, or userspace reboot. Restart the target app or
+respring SpringBoard to apply changes. Use Dopamine for a userspace reboot. Running processes do not reload these settings live.
+
+### Changes in 1.5.8
+
+- Switches animate natively again: toggling no longer reloads table rows (the home tiles only update the hero status chip; the app page inserts/removes sections and rows and updates visible controls in place), and programmatic changes and failed-save rollbacks use `setOn(_:animated: true)` while skipping a switch the user is dragging. Saving logic and haptics are unchanged.
+- Capsule segmented controls: the Customized/All control on the app and daemon lists (now 36 pt tall) and the Allow/Deny control on app pages share one `CapsuleSegmentedControl` (capsule outline and capsule selection thumb, system slide animation and colours kept; iOS 12 keeps the system look).
+- The home Apply button is replaced by a Credits button (person.2.circle): a themed card listing CoolStar (original libhooker author) and Doimty (Configurator port and maintenance) with links to their GitHub pages and the app version. RootHide builds drop the "settings are saved" Apply alert; non-RootHide builds keep Apply (respring/userspace reboot) and show Credits on the left.
 
 ### Changes in 1.5.7
 
@@ -118,7 +123,7 @@ Xcode project. It calls the actual `jbroot` / `rootfs` APIs from
 Default outputs:
 
 - App: `.build/roothide/Build/Products/Release-iphoneos/libhooker.app`.
-- Package: `packages/org.coolstar.libhooker-configurator_1.5.7_iphoneos-arm64e.deb`.
+- Package: `packages/org.coolstar.libhooker-configurator_1.5.8_iphoneos-arm64e.deb`.
 - Package app payload: `/Applications/libhooker.app`, signed by `ldid` with
   [Entitlements-roothide.plist](Entitlements-roothide.plist). `IsTweakManager` is
   set on the packaged app. No helper, setuid file, or maintainer script is added.

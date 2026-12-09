@@ -62,3 +62,8 @@
 "A userspace reboot" = "Un redémarrage de l'userspace";
 "is required to apply changes" = "est requis pour appliquer les modifications";
 "Ok" = "Ok";
+
+/* 1.5.8 Credits (English until translated) */
+"Credits" = "Credits";
+"Credits Original Author Role" = "Original author";
+"Credits Configurator Role" = "Configurator port & maintenance";

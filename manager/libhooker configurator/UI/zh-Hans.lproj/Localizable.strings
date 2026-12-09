@@ -57,7 +57,6 @@
 "With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes." = "允许：仅加载选中的插件。禁止：不加载选中的插件。关闭自定义时，按插件默认适用范围加载。";
 "No tweak dylibs were found. An empty Allow list permits no tweaks." = "未找到插件。允许列表为空时，不加载任何插件。";
 "Could not read the installed tweak list:" = "无法读取插件列表：";
-"Settings are saved when edited. Restart the target app to apply them. For SpringBoard, respring. For a userspace reboot, use Dopamine. Running processes do not reload these settings live." = "设置已自动保存。重新打开目标应用，或在 Dopamine 中重载 SpringBoard / 重启用户空间后生效。";
 "The global Tweaks switch disables all tweak injection. Webpage tweaks also require this switch. Changes take effect when each process restarts." = "关闭后，所有进程均不加载插件。各进程重新启动后生效。";
 "Could Not Save or Read Settings" = "无法保存或读取设置";
 "Settings could not be read or saved. Check the preference file's permissions or contents, then try again. Failed edits are reverted." = "无法读取或保存设置。请检查偏好设置文件的权限或内容，然后重试。保存失败的更改会被撤销。";
@@ -99,3 +98,8 @@
 "All Processes" = "所有进程";
 "Webpage Tweaks" = "网页插件";
 "Customized Only" = "已自定义";
+
+/* 1.5.8 Credits */
+"Credits" = "作者";
+"Credits Original Author Role" = "libhooker 原作者";
+"Credits Configurator Role" = "Configurator 移植与维护";

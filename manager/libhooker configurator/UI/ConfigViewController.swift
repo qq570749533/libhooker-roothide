@@ -341,8 +341,92 @@ class ConfigViewController: UITableViewController {
         record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
         let defaults = LHUserDefaults.standard
         defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
-        if !defaults.synchronize() { showPreferenceError() }
+        let saved = defaults.synchronize()
+        if !saved { showPreferenceError() }
         applySnapshot() // No directory re-scan or second disk read after saving/resetting.
-        tableView.reloadData()
+        // 1.5.8：不再整表 reloadData（会重建刚被拨动的开关，系统滑动动画被打断）；只做增删分区/行并就地更新。
+        applyStateInPlace()
+        if !saved {
+            // 失败时开关已带动画拨回；动画结束后再整表刷新一次，让分区脚注显示错误信息。
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.tableView.reloadData() }
+        }
+    }
+
+    private func sectionCount(enable: Bool, custom: Bool) -> Int { !enable ? 1 : (custom ? 3 : 2) }
+
+    /// 1.5.8：保存后就地同步界面。结构变化（总开关、自定义选择）用分区/行的插入删除动画；
+    /// 已显示的开关/分段控件仅在值不同时 setOn(_, animated: true)，正被拖动的开关不覆盖；
+    /// 同时更新插件图标颜色、「已选 n/m」分区标题和头部徽章（applySnapshot 已调用 updateHeader）。
+    private func applyStateInPlace() {
+        guard isViewLoaded else { return }
+        // 表格当前显示的结构即保存前的状态（enableTweaks 等已在回调里改成新值）。
+        let oldCount = tableView.numberOfSections
+        let oldEnable = oldCount > 1
+        let oldCustom = oldCount > 1 && tableView.numberOfRows(inSection: 1) == 2
+        let newCount = sectionCount(enable: enableTweaks, custom: customConfig)
+        guard oldCount == sectionCount(enable: oldEnable, custom: oldCustom),
+              oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == tweaksList.count else {
+            tableView.reloadData()
+            return
+        }
+        if oldCount != newCount {
+            tableView.beginUpdates()
+            if oldEnable != enableTweaks {
+                if enableTweaks { tableView.insertSections(IndexSet(1..<newCount), with: .fade) }
+                else { tableView.deleteSections(IndexSet(1..<oldCount), with: .fade) }
+            } else if customConfig {
+                tableView.insertRows(at: [IndexPath(row: 1, section: 1)], with: .fade)
+                tableView.insertSections(IndexSet(integer: 2), with: .fade)
+            } else {
+                tableView.deleteRows(at: [IndexPath(row: 1, section: 1)], with: .fade)
+                tableView.deleteSections(IndexSet(integer: 2), with: .fade)
+            }
+            tableView.endUpdates()
+        }
+        for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+            guard let cell = tableView.cellForRow(at: indexPath) else { continue }
+            switch (indexPath.section, indexPath.row) {
+            case (0, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks)
+            case (1, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(customConfig)
+            case (1, 1):
+                if let segment = (cell as? SegmentedCell)?.segment, segment.selectedSegmentIndex != allowDeny {
+                    segment.selectedSegmentIndex = allowDeny
+                }
+            case (2, let row) where row < tweaksList.count:
+                guard let switchCell = cell as? ConfigSwitch else { continue }
+                let state = tweaksList[row].state
+                switchCell.control.lhSetOn(state)
+                switchCell.imageView?.image = SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"],
+                                                          color: state ? .systemPurple : .systemGray)
+            default: break
+            }
+        }
+        if numberOfSections(in: tableView) > 2, let header = tableView.headerView(forSection: 2),
+           let title = self.tableView(tableView, titleForHeaderInSection: 2) {
+            header.lhSetTitle(title)
+        }
+    }
+}
+
+extension UISwitch {
+    /// 1.5.8：值相同不动；用户正在拖动时不覆盖；否则用系统滑动动画切换。
+    func lhSetOn(_ value: Bool) {
+        guard isOn != value, !isTracking else { return }
+        setOn(value, animated: window != nil)
+    }
+}
+
+extension UITableViewHeaderFooterView {
+    /// 就地改分区标题文字，沿用系统已有的大小写与样式。
+    func lhSetTitle(_ title: String) {
+        if #available(iOS 14.0, *), var config = contentConfiguration as? UIListContentConfiguration {
+            config.text = title
+            contentConfiguration = config
+            return
+        }
+        guard let label = textLabel else { return }
+        let current = label.text ?? ""
+        label.text = (!current.isEmpty && current == current.uppercased() && title != title.uppercased()) ? title.uppercased() : title
+        setNeedsLayout()
     }
 }

@@ -42,7 +42,7 @@ class SettingsSwitchTableViewCell: UITableViewCell {
             if LHUserDefaults.standard.synchronize() {
                 NotificationCenter.default.post(name: Notification.Name(key), object: nil)
             } else {
-                sender.isOn = LHUserDefaults.standard.bool(forKey: key)
+                sender.setOn(LHUserDefaults.standard.bool(forKey: key), animated: true)   // 1.5.8：回滚也带动画
                 presentVC?.showPreferenceError()
             }
         }
@@ -157,7 +157,7 @@ class ConfigSwitch: UITableViewCell {
 }
 
 class SegmentedCell: UITableViewCell {
-    public var segment: UISegmentedControl = UISegmentedControl()
+    public var segment: UISegmentedControl = CapsuleSegmentedControl()   // 1.5.8：与列表页同一个胶囊分段控件
     var keys = [String]() {
         didSet {
             segment.removeAllSegments()
@@ -188,5 +188,52 @@ class SegmentedCell: UITableViewCell {
         Haptics.selection()
         guard let saveFunc = saveFunc else { return }
         saveFunc(sender.selectedSegmentIndex)
+    }
+}
+
+/// 1.5.8：胶囊形分段控件。外框圆角 = 高度/2，系统选中滑块也裁成胶囊（圆角 = 滑块高度/2）；
+/// 仍是系统 UISegmentedControl：选中滑动动画、配色、深浅色、无障碍、selectedSegmentIndex/valueChanged 均不变。
+/// iOS 12 没有滑块且边框由系统描绘，裁切会切掉边框，保持系统外观。
+class CapsuleSegmentedControl: UISegmentedControl {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard #available(iOS 13.0, *) else { return }
+        applyCapsule()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        setNeedsLayout()
+    }
+
+    @available(iOS 13.0, *)
+    private func applyCapsule() {
+        layer.cornerRadius = bounds.height / 2
+        layer.cornerCurve = .circular
+        layer.masksToBounds = true
+        guard let indicator = selectionIndicator() else { return }   // 找不到就只保留外框胶囊，不崩
+        indicator.layer.cornerRadius = indicator.bounds.height / 2
+        indicator.layer.cornerCurve = .circular
+        indicator.layer.masksToBounds = true
+    }
+
+    /// iOS 13+ 的选中滑块是排在各段背景之后、下标为 numberOfSegments 的 UIImageView；
+    /// 私有结构变化时退回按类名 / 尺寸识别，仍找不到就返回 nil。
+    private func selectionIndicator() -> UIView? {
+        guard numberOfSegments > 0, bounds.height > 0 else { return nil }
+        let segmentWidth = bounds.width / CGFloat(numberOfSegments)
+        func plausible(_ view: UIView) -> Bool {
+            view.bounds.height > bounds.height * 0.5 && view.bounds.height <= bounds.height + 0.5
+                && view.bounds.width > segmentWidth * 0.5 && view.bounds.width < bounds.width - 1
+        }
+        let views = subviews
+        if numberOfSegments < views.count, views[numberOfSegments] is UIImageView, plausible(views[numberOfSegments]) {
+            return views[numberOfSegments]
+        }
+        for view in views {
+            let name = String(describing: type(of: view))
+            if (name.contains("Selection") || name.contains("Indicator")) && plausible(view) { return view }
+        }
+        return nil
     }
 }

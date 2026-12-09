@@ -21,7 +21,7 @@ make do
 ```sh
 bash manager/tests/run.sh
 make -C manager -f build-roothide.mk package
-python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.5.7_iphoneos-arm64e.deb
+python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.5.8_iphoneos-arm64e.deb
 ```
 
 附加包输出位于 `manager/packages/`，不与引擎合包。设置自动保存，在目标进程下次启动时生效；管理器不会自动触发重启，也不安装旧的提权助手。App 使用 Xcode 自带 iOS SDK 并部署到15.0，底层引擎继续使用 `build-config.mk` 固定的 Theos SDK。配置协议和验证范围见 [集成说明](docs/configurator-roothide.md)。

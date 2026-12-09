@@ -34,3 +34,9 @@
 "libhooker" = "libhooker";
 "is required to apply changes" = "Değişikliklerin geçerli olması için  gerekli";
 "Required" = "Gerekli";
+
+/* 1.5.8 Credits (English until translated) */
+"Credits" = "Credits";
+"Credits Original Author Role" = "Original author";
+"Credits Configurator Role" = "Configurator port & maintenance";
+"Ok" = "OK";

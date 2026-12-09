@@ -60,17 +60,33 @@ class RootTableViewController: BaseTableViewController {
         #endif
         tweaksObserver = NotificationCenter.default.addObserver(forName: Notification.Name("tweaksEnabled"),
                                                                 object: nil, queue: .main) { [weak self] _ in
+            // 1.5.8：开关保存后只更新头图状态胶囊，不再 reloadRows（它在 performWithoutAnimation 里同步触发整表
+            // 布局，正在滑动的 UISwitch 被无动画地重新布局，看起来"生硬"）。
             guard let self = self, self.isViewLoaded else { return }
-            UIView.performWithoutAnimation {
-                self.tableView.reloadRows(at: [IndexPath(row: 0, section: 0)], with: .none)
-            }
+            self.updateHeroStatus()
         }
         #if !LHC_ROOTHIDE
         navigationItem.largeTitleDisplayMode = .automatic
         #endif
+        // 1.5.8：右上角「应用」改为「作者」（roothide 的「设置已自动保存」提示无实际作用，已删除）；
+        // 非 roothide 构建仍需要注销/重启用户空间动作表，「应用」保留在右侧，「作者」放左侧。
+        let creditsItem: UIBarButtonItem
+        if #available(iOS 13.0, *), let icon = ["person.2.circle", "person.2"].lazy.compactMap({
+            UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .medium))
+        }).first {
+            creditsItem = UIBarButtonItem(image: icon, style: .plain, target: self, action: #selector(showCredits))
+            creditsItem.tintColor = .lhAccent
+        } else {
+            creditsItem = UIBarButtonItem(title: String(localizationKey: "Credits"), style: .plain,
+                                          target: self, action: #selector(showCredits))
+        }
+        creditsItem.accessibilityLabel = String(localizationKey: "Credits")
+        #if LHC_ROOTHIDE
+        navigationItem.rightBarButtonItem = creditsItem
+        #else
+        navigationItem.leftBarButtonItem = creditsItem
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Apply"), style: .done,
                                                             target: self, action: #selector(showAlert(_:)))
-        #if !LHC_ROOTHIDE
         DeviceInfo.shared.loadRemoteJailbreakData {
             DispatchQueue.main.async { self.tableView.reloadData() }
         }
@@ -194,22 +210,33 @@ class RootTableViewController: BaseTableViewController {
         tableView.reloadData()
     }
 
+    /// 1.5.8：只更新可见头图的状态胶囊（不重建单元格，不触发整表布局）。
+    private func updateHeroStatus() {
+        guard tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0,
+              let hero = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? StatusHeroCell else { return }
+        hero.configure(version: DeviceInfo.shared.libhookerVersion(),
+                       enabled: tweaksEnabled,
+                       jailbreak: DeviceInfo.shared.getJailbreakName(),
+                       system: "iOS " + DeviceInfo.shared.iOSVersion())
+    }
+
+    /// 1.5.8：作者弹窗（自定义卡片，见 CreditsViewController）。
+    @objc private func showCredits() {
+        guard presentedViewController == nil else { return }
+        (navigationController ?? self).present(CreditsViewController(), animated: false)
+    }
+
+    #if !LHC_ROOTHIDE
     @objc private func showAlert(_ sender: Any) {
-        #if LHC_ROOTHIDE
-        let alert = UIAlertController(title: String(localizationKey: "Apply Changes"),
-                                      message: String(localizationKey: "Settings are saved when edited. Restart the target app to apply them. For SpringBoard, respring. For a userspace reboot, use Dopamine. Running processes do not reload these settings live."),
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
-        #else
         let alert = UIAlertController(title: String(localizationKey: "Apply Changes"), message: nil, preferredStyle: .actionSheet)
         alert.addAction(UIAlertAction(title: String(localizationKey: "Respring"), style: .default) { _ in respring() })
         alert.addAction(UIAlertAction(title: userspaceRebootSupported() ? String(localizationKey: "Reboot Userspace") : String(localizationKey: "ldRestart"),
                                       style: .destructive) { _ in userspaceReboot() })
         alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         alert.popoverPresentationController?.barButtonItem = sender as? UIBarButtonItem
-        #endif
         present(alert, animated: true)
     }
+    #endif
 
     #if !LHC_ROOTHIDE
     private static var showOldABI: Bool = {
@@ -906,7 +933,12 @@ final class ToggleTile: UIView, UIGestureRecognizerDelegate {
         accessibilityLabel = spokenTitle
     }
 
-    func reload() { toggle.isOn = LHUserDefaults.standard.bool(forKey: key) }
+    /// 1.5.8：值相同不动开关；正在被拖动的开关不覆盖；值变化时（窗口内）用系统滑动动画。
+    func reload() {
+        let value = LHUserDefaults.standard.bool(forKey: key)
+        guard toggle.isOn != value, !toggle.isTracking else { return }
+        toggle.setOn(value, animated: window != nil)
+    }
 
     override var accessibilityTraits: UIAccessibilityTraits {
         get { toggle.accessibilityTraits }   // 继承 UISwitch 的开关语义
@@ -946,7 +978,7 @@ final class ToggleTile: UIView, UIGestureRecognizerDelegate {
         if LHUserDefaults.standard.synchronize() {
             NotificationCenter.default.post(name: Notification.Name(key), object: nil)
         } else {
-            toggle.isOn = LHUserDefaults.standard.bool(forKey: key)
+            toggle.setOn(LHUserDefaults.standard.bool(forKey: key), animated: true)   // 失败回滚也带动画
             onError?()
         }
     }
@@ -1084,5 +1116,294 @@ final class PaddedLabel: UILabel {
     override var intrinsicContentSize: CGSize {
         let size = super.intrinsicContentSize
         return CGSize(width: size.width + insets.left + insets.right, height: size.height + insets.top + insets.bottom)
+    }
+}
+
+/// 1.5.8：作者弹窗。自定义居中卡片（半透明遮罩 + 圆角卡片），淡入 + 轻微缩放的弹簧动画；点遮罩、「好」或
+/// VoiceOver 双指 Z 手势关闭。两行作者信息可点，打开对应 GitHub 主页。
+final class CreditsViewController: UIViewController {
+    private let dimView = UIView()
+    private let card = UIView()
+    private var dismissing = false
+
+    init() {
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalPresentationCapturesStatusBarAppearance = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static var cardColor: UIColor {
+        if #available(iOS 13.0, *) { return .secondarySystemGroupedBackground }
+        return .white
+    }
+    private static var groupColor: UIColor {
+        if #available(iOS 13.0, *) { return .tertiarySystemGroupedBackground }
+        return UIColor(white: 0.95, alpha: 1)
+    }
+    private static var separatorColor: UIColor {
+        if #available(iOS 13.0, *) { return .separator }
+        return UIColor(white: 0.78, alpha: 1)
+    }
+    private static var tertiaryColor: UIColor {
+        if #available(iOS 13.0, *) { return .tertiaryLabel }
+        return UIColor(white: 0.7, alpha: 1)
+    }
+    static var highlightColor: UIColor {
+        if #available(iOS 13.0, *) { return .systemFill }
+        return UIColor(white: 0.85, alpha: 1)
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dimView.alpha = 0
+        dimView.isAccessibilityElement = false
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(close)))
+        view.addSubview(dimView)
+
+        card.backgroundColor = Self.cardColor
+        card.layer.cornerRadius = 20
+        if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.18
+        card.layer.shadowRadius = 24
+        card.layer.shadowOffset = CGSize(width: 0, height: 8)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.accessibilityViewIsModal = true
+        view.addSubview(card)
+
+        // 顶部：64pt libhooker 图标（与首页头图同一张图、同样 squircle 裁切），带轻微阴影。
+        let logo = UIImageView(image: UIImage(named: "LibhookerLogo"))
+        logo.contentMode = .scaleAspectFill
+        logo.layer.cornerRadius = 15
+        if #available(iOS 13.0, *) { logo.layer.cornerCurve = .continuous }
+        logo.clipsToBounds = true
+        logo.translatesAutoresizingMaskIntoConstraints = false
+        logo.isAccessibilityElement = false
+        let logoShadow = UIView()
+        logoShadow.translatesAutoresizingMaskIntoConstraints = false
+        logoShadow.layer.shadowColor = UIColor(lhHex: 0x140A50).cgColor
+        logoShadow.layer.shadowOpacity = 0.25
+        logoShadow.layer.shadowRadius = 8
+        logoShadow.layer.shadowOffset = CGSize(width: 0, height: 4)
+        logoShadow.addSubview(logo)
+
+        let titleLabel = UILabel()
+        titleLabel.text = "libhooker Configurator"
+        titleLabel.font = LHFont.scaled(17, .semibold, style: .headline)
+        titleLabel.textColor = ThemeManager.labelColour
+        titleLabel.textAlignment = .center
+        titleLabel.numberOfLines = 0
+        titleLabel.lhAdjustsFontForContentSize()
+        titleLabel.accessibilityTraits = .header
+
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let versionChip = PaddedLabel()
+        versionChip.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
+        versionChip.font = LHFont.monoDigits(13, .semibold)
+        versionChip.lhAdjustsFontForContentSize()
+        versionChip.text = String(localizationKey: "Version") + " " + version
+        versionChip.textColor = .lhAccent
+        versionChip.backgroundColor = UIColor.lhAccent.withAlphaComponent(0.16)
+        versionChip.isHidden = version.isEmpty
+
+        // 内嵌分组：两行纯文字（角色在上、名字在下），右侧小箭头，整行可点。
+        let group = UIView()
+        group.backgroundColor = Self.groupColor
+        group.layer.cornerRadius = 12
+        if #available(iOS 13.0, *) { group.layer.cornerCurve = .continuous }
+        group.clipsToBounds = true
+        let rows = [
+            CreditRow(role: String(localizationKey: "Credits Original Author Role"), name: "CoolStar",
+                      url: URL(string: "https://github.com/coolstar")!, chevronColor: Self.tertiaryColor),
+            CreditRow(role: String(localizationKey: "Credits Configurator Role"), name: "Doimty",
+                      url: URL(string: "https://github.com/doimty")!, chevronColor: Self.tertiaryColor)
+        ]
+        let separator = UIView()
+        separator.backgroundColor = Self.separatorColor
+        separator.translatesAutoresizingMaskIntoConstraints = false
+        let rowStack = UIStackView(arrangedSubviews: rows)
+        rowStack.axis = .vertical
+        rowStack.translatesAutoresizingMaskIntoConstraints = false
+        group.addSubview(rowStack)
+        group.addSubview(separator)
+
+        let okButton = UIButton(type: .custom)
+        okButton.setTitle(String(localizationKey: "Ok"), for: .normal)
+        okButton.setTitleColor(.white, for: .normal)
+        okButton.setTitleColor(UIColor.white.withAlphaComponent(0.7), for: .highlighted)
+        okButton.titleLabel?.font = LHFont.scaled(17, .semibold)
+        okButton.titleLabel?.lhAdjustsFontForContentSize()
+        okButton.backgroundColor = .lhAccent
+        okButton.layer.cornerRadius = 22
+        okButton.translatesAutoresizingMaskIntoConstraints = false
+        okButton.addTarget(self, action: #selector(close), for: .touchUpInside)
+
+        // 内容放进滚动视图：超大动态字体下卡片不超出屏幕，可滚动；平时按内容高度。
+        let content = UIStackView(arrangedSubviews: [logoShadow, titleLabel, versionChip, group])
+        content.axis = .vertical
+        content.alignment = .center
+        content.spacing = 8
+        content.setCustomSpacing(16, after: logoShadow)
+        content.setCustomSpacing(24, after: versionChip)
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.alwaysBounceVertical = false
+        scroll.addSubview(content)
+        card.addSubview(scroll)
+        card.addSubview(okButton)
+
+        let fitHeight = scroll.heightAnchor.constraint(equalTo: content.heightAnchor)
+        fitHeight.priority = .defaultHigh
+        let preferredWidth = card.widthAnchor.constraint(equalToConstant: 320)
+        preferredWidth.priority = .defaultHigh
+        let guide: UILayoutGuide
+        if #available(iOS 11.0, *) { guide = view.safeAreaLayoutGuide } else { guide = view.layoutMarginsGuide }
+        NSLayoutConstraint.activate([
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: guide.centerYAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
+            preferredWidth,
+            card.heightAnchor.constraint(lessThanOrEqualTo: guide.heightAnchor, constant: -48),
+
+            scroll.topAnchor.constraint(equalTo: card.topAnchor, constant: 24),
+            scroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
+            scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
+            fitHeight,
+            content.topAnchor.constraint(equalTo: scroll.topAnchor),
+            content.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+
+            okButton.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 24),
+            okButton.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
+            okButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
+            okButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            okButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -24),
+
+            logoShadow.widthAnchor.constraint(equalToConstant: 64),
+            logoShadow.heightAnchor.constraint(equalToConstant: 64),
+            logo.leadingAnchor.constraint(equalTo: logoShadow.leadingAnchor),
+            logo.trailingAnchor.constraint(equalTo: logoShadow.trailingAnchor),
+            logo.topAnchor.constraint(equalTo: logoShadow.topAnchor),
+            logo.bottomAnchor.constraint(equalTo: logoShadow.bottomAnchor),
+            titleLabel.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor),
+            group.widthAnchor.constraint(equalTo: content.widthAnchor),
+
+            rowStack.topAnchor.constraint(equalTo: group.topAnchor),
+            rowStack.bottomAnchor.constraint(equalTo: group.bottomAnchor),
+            rowStack.leadingAnchor.constraint(equalTo: group.leadingAnchor),
+            rowStack.trailingAnchor.constraint(equalTo: group.trailingAnchor),
+            separator.leadingAnchor.constraint(equalTo: group.leadingAnchor, constant: 16),
+            separator.trailingAnchor.constraint(equalTo: group.trailingAnchor),
+            separator.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            separator.centerYAnchor.constraint(equalTo: rows[0].bottomAnchor)
+        ])
+        card.alpha = 0
+        card.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        UIView.animate(withDuration: 0.2) { self.dimView.alpha = 1 }
+        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.card.alpha = 1
+            self.card.transform = .identity
+        }, completion: nil)
+        UIAccessibility.post(notification: .screenChanged, argument: card)
+    }
+
+    override func accessibilityPerformEscape() -> Bool {
+        close()
+        return true
+    }
+
+    @objc func close() {
+        guard !dismissing else { return }
+        dismissing = true
+        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState], animations: {
+            self.dimView.alpha = 0
+            self.card.alpha = 0
+            self.card.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        }, completion: { _ in
+            self.dismiss(animated: false)
+        })
+    }
+}
+
+/// 作者弹窗里的一行：角色（13 secondaryLabel）在上、名字（17 semibold）在下，右侧小箭头；按下高亮，点开链接。
+final class CreditRow: UIControl {
+    private let url: URL
+
+    init(role: String, name: String, url: URL, chevronColor: UIColor) {
+        self.url = url
+        super.init(frame: .zero)
+        let roleLabel = UILabel()
+        roleLabel.text = role
+        roleLabel.font = LHFont.scaled(13, .regular, style: .footnote)
+        roleLabel.textColor = .lhSecondaryLabel
+        roleLabel.numberOfLines = 0
+        roleLabel.lhAdjustsFontForContentSize()
+        let nameLabel = UILabel()
+        nameLabel.text = name
+        nameLabel.font = LHFont.scaled(17, .semibold)
+        nameLabel.textColor = ThemeManager.labelColour
+        nameLabel.numberOfLines = 0
+        nameLabel.lhAdjustsFontForContentSize()
+        let texts = UIStackView(arrangedSubviews: [roleLabel, nameLabel])
+        texts.axis = .vertical
+        texts.spacing = 0
+        texts.isUserInteractionEnabled = false
+        texts.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(texts)
+        let arrow = UIImageView()
+        if #available(iOS 13.0, *) {
+            arrow.image = UIImage(systemName: "arrow.up.right",
+                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        }
+        arrow.tintColor = chevronColor
+        arrow.isUserInteractionEnabled = false
+        arrow.translatesAutoresizingMaskIntoConstraints = false
+        arrow.setContentHuggingPriority(.required, for: .horizontal)
+        arrow.setContentCompressionResistancePriority(.required, for: .horizontal)
+        addSubview(arrow)
+        NSLayoutConstraint.activate([
+            texts.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
+            texts.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+            texts.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+            texts.trailingAnchor.constraint(lessThanOrEqualTo: arrow.leadingAnchor, constant: -8),
+            arrow.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
+            arrow.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(greaterThanOrEqualToConstant: 56)
+        ])
+        addTarget(self, action: #selector(openLink), for: .touchUpInside)
+        isAccessibilityElement = true
+        accessibilityLabel = role + ", " + name
+        accessibilityTraits = [.link, .button]
+        accessibilityHint = url.absoluteString
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override var isHighlighted: Bool {
+        didSet { backgroundColor = isHighlighted ? CreditsViewController.highlightColor : .clear }
+    }
+
+    @objc private func openLink() {
+        if #available(iOS 10.0, *) { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
     }
 }

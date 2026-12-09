@@ -31,3 +31,9 @@
 "is required to apply changes" = "is vereist om aanpassingen toe te passen";
 "Required" = "Vereist";
 
+
+/* 1.5.8 Credits (English until translated) */
+"Credits" = "Credits";
+"Credits Original Author Role" = "Original author";
+"Credits Configurator Role" = "Configurator port & maintenance";
+"Ok" = "OK";

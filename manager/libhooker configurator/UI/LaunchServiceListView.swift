@@ -28,7 +28,7 @@ class LaunchServiceListView: BaseTableViewController {
     private var customizedServices: [LaunchService] = []
     private var otherServices: [LaunchService] = []
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
-    private let segment = UISegmentedControl(items: ["", ""])
+    private let segment: UISegmentedControl = CapsuleSegmentedControl(items: ["", ""])   // 1.5.8：胶囊外框 + 胶囊滑块
     private var showCustomized = false   // 1.5.7：首次默认「全部」，之后记住上次选择
     /// 记在 App 自己的标准 defaults 里（界面状态），不写入 libhooker 偏好。
     private var segmentDefaultsKey: String {
@@ -174,7 +174,7 @@ class LaunchServiceListView: BaseTableViewController {
         segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
         if tableView.tableHeaderView?.subviews.first !== segment {
             // 宽度为 0（尚未布局）时也不冲突：trailing/bottom 取 999，表格布局后会把表头拉到正确宽度。
-            let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 48))
+            let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52))
             segment.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(segment)
             let trailing = segment.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor)
@@ -186,7 +186,7 @@ class LaunchServiceListView: BaseTableViewController {
                 trailing,
                 segment.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
                 bottom,
-                segment.heightAnchor.constraint(equalToConstant: 32)
+                segment.heightAnchor.constraint(equalToConstant: 36)   // 1.5.8：32 → 36，胶囊更舒展
             ])
             header.preservesSuperviewLayoutMargins = true
             tableView.tableHeaderView = header
