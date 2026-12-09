@@ -13,6 +13,7 @@
 		E13638642613881D00698D55 /* CellsCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638632613881D00698D55 /* CellsCollection.swift */; };
 		E13638682613885B00698D55 /* UserDefaults+Optional.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638672613885B00698D55 /* UserDefaults+Optional.swift */; };
 		E136386C2613A13900698D55 /* ConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E136386B2613A13900698D55 /* ConfigViewController.swift */; };
+		B48D98ECB75BFC12D585E270 /* AppExtensionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D39C363F3138D59944B724C /* AppExtensionListView.swift */; };
 		E13638752613C17200698D55 /* LaunchServiceListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638742613C17200698D55 /* LaunchServiceListView.swift */; };
 		E13638792613C82B00698D55 /* TweakCompatibilityList.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638782613C82B00698D55 /* TweakCompatibilityList.swift */; };
 		E13638802613D33100698D55 /* ThemeManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = E136387F2613D33100698D55 /* ThemeManager.swift */; };
@@ -44,6 +45,7 @@
 		E13638632613881D00698D55 /* CellsCollection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CellsCollection.swift; sourceTree = "<group>"; };
 		E13638672613885B00698D55 /* UserDefaults+Optional.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "UserDefaults+Optional.swift"; sourceTree = "<group>"; };
 		E136386B2613A13900698D55 /* ConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigViewController.swift; sourceTree = "<group>"; };
+		8D39C363F3138D59944B724C /* AppExtensionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppExtensionListView.swift; sourceTree = "<group>"; };
 		E13638742613C17200698D55 /* LaunchServiceListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchServiceListView.swift; sourceTree = "<group>"; };
 		E13638782613C82B00698D55 /* TweakCompatibilityList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TweakCompatibilityList.swift; sourceTree = "<group>"; };
 		E136387F2613D33100698D55 /* ThemeManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThemeManager.swift; sourceTree = "<group>"; };
@@ -251,6 +253,7 @@
 				E136385E2613870F00698D55 /* RootTableViewController.swift */,
 				E136386B2613A13900698D55 /* ConfigViewController.swift */,
 				E13638742613C17200698D55 /* LaunchServiceListView.swift */,
+				8D39C363F3138D59944B724C /* AppExtensionListView.swift */,
 				E13638782613C82B00698D55 /* TweakCompatibilityList.swift */,
 				E136387F2613D33100698D55 /* ThemeManager.swift */,
 			);
@@ -360,6 +363,7 @@
 				E1B6BBA75E54A25D4C9A82E3 /* AppExtensionCatalog.swift in Sources */,
 				E13638642613881D00698D55 /* CellsCollection.swift in Sources */,
 				E13638752613C17200698D55 /* LaunchServiceListView.swift in Sources */,
+				B48D98ECB75BFC12D585E270 /* AppExtensionListView.swift in Sources */,
 				F16EE71725BFC8AE006FF2E6 /* launchd-list.m in Sources */,
 				F16EE71925BFDDBB006FF2E6 /* CoreServices.m in Sources */,
 				F16EE73025C02154006FF2E6 /* Package.swift in Sources */,

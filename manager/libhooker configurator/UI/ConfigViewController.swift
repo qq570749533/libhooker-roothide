@@ -23,6 +23,22 @@ class ConfigViewController: UITableViewController {
     private var enableTweaks = true
     private var customConfig = false
     private var allowDeny = 1
+    /// 1.6.0：App 扩展页面「跟随宿主 App」——记录写成 {inheritBundle: 宿主}，注入端运行时读宿主记录。
+    private var followHost = false
+    /// 1.6.0：App 页面的「App 插件」（扩展）列表，后台枚举。
+    private var extensions: [AppExtensionInfo] = []
+    /// 1.6.0：上一次渲染到表格的结构。就地增删分区/行时以它为旧状态（不再从表格结构反推）。
+    private struct Layout: Equatable { var enable: Bool; var custom: Bool; var follow: Bool; var row1: Bool }
+    private var rendered: Layout?
+    private var layout: Layout { Layout(enable: enableTweaks, custom: customConfig, follow: followHost, row1: hasSecondRow) }
+    private var isExtension: Bool { launchService?.isAppExtension ?? false }
+    /// 第 0 区第 1 行：扩展页面是「跟随宿主」开关；App 页面有扩展时是「App 插件」入口。
+    private var hasSecondRow: Bool { isExtension || !extensions.isEmpty }
+    /// 只有带 bundle id 的真正 App 才枚举扩展（不含扩展自身、守护进程和默认配置）。
+    private var listsExtensions: Bool {
+        guard let service = launchService, !service.isAppExtension, !service.bundle.isEmpty else { return false }
+        return service.path.contains(".app/")
+    }
     public var launchService: LaunchService?
     private var tweaksList: [TweakConfig] = []
     private var currentRecord: [String: Any] = [:]
@@ -56,7 +72,12 @@ class ConfigViewController: UITableViewController {
         titleLabel.sizeToFit()
         titleContainer.frame.size = titleLabel.frame.size
         view.setNeedsLayout()
+        reloadTable()
+    }
+
+    private func reloadTable() {
         tableView.reloadData()
+        rendered = layout
     }
 
     override func viewDidLoad() {
@@ -89,12 +110,14 @@ class ConfigViewController: UITableViewController {
         tableView.register(SegmentedCell.self, forCellReuseIdentifier: "SegmentedCell")
         tableView.register(ConfigSwitch.self, forCellReuseIdentifier: "TweakCell")
         tableView.register(TweakFooterView.self, forHeaderFooterViewReuseIdentifier: "TweakFooter")
+        tableView.register(ValueDisclosureCell.self, forCellReuseIdentifier: "PluginsCell")
         // 1.5.8：设置已在首页读过时直接用内存快照展示，不再每次进入先整页灰显再恢复。
         if LHUserDefaults.standard.hasLoaded, LHUserDefaults.standard.lastError == nil {
             preferencesReady = true
             applySnapshot()
             hasShownSnapshot = true
         }
+        rendered = layout   // 表格首次加载就按这个结构
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(fetchFromPull), for: .valueChanged)
         foregroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification,
@@ -114,14 +137,11 @@ class ConfigViewController: UITableViewController {
         fetch(force: true)
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int {
-        if !enableTweaks { return 1 }
-        return customConfig ? 3 : 2
-    }
+    override func numberOfSections(in tableView: UITableView) -> Int { sectionCount(layout) }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         switch section {
-        case 0: return 1
+        case 0: return hasSecondRow ? 2 : 1
         case 1: return customConfig ? 2 : 1
         case 2: return tweaksList.count
         default: return 0
@@ -183,7 +203,9 @@ class ConfigViewController: UITableViewController {
         guard let service = launchService else { return }
         let text: String
         let color: UIColor
-        if !enableTweaks {
+        if followHost {
+            text = String(localizationKey: "Following Host"); color = .lhAccent
+        } else if !enableTweaks {
             text = String(localizationKey: "Tweaks Off"); color = LH.Color.dangerText
         } else if customConfig {
             text = String(localizationKey: allowDeny == 0 ? "Custom · Allow" : "Custom · Deny"); color = .lhAccent
@@ -216,6 +238,50 @@ class ConfigViewController: UITableViewController {
         save()
     }
 
+    /// 1.6.0：打开 = 写 {inheritBundle: 宿主}；关闭 = 以宿主当前生效的配置为起点另存为扩展自己的记录
+    /// （与默认相同时 differsFromInherited 会删掉记录，扩展自然回到默认）。
+    private func followPressed(_ isOn: Bool) {
+        guard isInteractive, let service = launchService, service.isAppExtension else { return }
+        if !isOn {
+            let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
+            var start = LHProcessConfiguration.ownRecord(in: configs, bundle: service.hostBundle)
+                ?? configs["default"] as? [String: Any] ?? [:]
+            start.removeValue(forKey: LHProcessConfiguration.inheritBundleKey)
+            currentRecord = start
+        }
+        followHost = isOn
+        save()
+    }
+
+    private func pluginsCountText() -> String { "\(extensions.count)" }
+
+    private func showExtensions() {
+        guard let service = launchService else { return }
+        let controller: AppExtensionListView
+        if #available(iOS 13.0, *) { controller = AppExtensionListView(style: .insetGrouped) }
+        else { controller = AppExtensionListView(style: .grouped) }
+        controller.host = service
+        controller.extensions = extensions
+        navigationController?.pushViewController(controller, animated: true)
+    }
+
+    override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        indexPath == IndexPath(row: 1, section: 0) && !isExtension && !extensions.isEmpty
+    }
+
+    override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard indexPath == IndexPath(row: 1, section: 0), !isExtension, !extensions.isEmpty, isInteractive else {
+            tableView.deselectRow(at: indexPath, animated: true)
+            return
+        }
+        showExtensions()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let selected = tableView.indexPathForSelectedRow { tableView.deselectRow(at: selected, animated: true) }
+    }
+
     @objc private func useInheritedConfiguration() {
         guard isInteractive, let service = launchService else { return }
         let alert = UIAlertController(title: String(localizationKey: "Use Inherited Configuration"),
@@ -236,6 +302,32 @@ class ConfigViewController: UITableViewController {
 
     // 1.5.8：注册后复用单元格（以前每次 new），回调用闭包并在 prepareForReuse 清空。
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        if indexPath.section == 0 && indexPath.row == 1 {
+            if let service = launchService, service.isAppExtension {
+                let cell = tableView.dequeueReusableCell(withIdentifier: "SwitchCell", for: indexPath) as! SettingsSwitchTableViewCell
+                let host = service.hostName.isEmpty ? service.hostBundle : service.hostName
+                cell.textLabel?.text = String(format: String(localizationKey: "Follow “%@”"), host)
+                cell.imageView?.image = SettingsIcon.make(["link", "arrow.triangle.branch"], tint: .brand)
+                cell.textLabel?.textColor = ThemeManager.labelColour
+                cell.backgroundColor = ThemeManager.backgroundColour
+                cell.control.isEnabled = true
+                cell.control.lhSetOn(followHost, animated: false)
+                cell.onChange = { [weak self] isOn in self?.followPressed(isOn) }
+                return cell
+            }
+            let cell = tableView.dequeueReusableCell(withIdentifier: "PluginsCell", for: indexPath)
+            cell.textLabel?.text = String(localizationKey: "App Plugins")
+            cell.textLabel?.textColor = ThemeManager.labelColour
+            cell.textLabel?.font = LHFont.body()
+            cell.detailTextLabel?.text = pluginsCountText()
+            cell.detailTextLabel?.textColor = .lhSecondaryLabel
+            cell.detailTextLabel?.font = LHFont.body()
+            cell.imageView?.image = SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "square.stack.3d.up.fill"], tint: .brand)
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .gray
+            cell.backgroundColor = ThemeManager.backgroundColour
+            return cell
+        }
         if indexPath.section == 0 || (indexPath.section == 1 && indexPath.row == 0) {
             let cell = tableView.dequeueReusableCell(withIdentifier: "SwitchCell", for: indexPath) as! SettingsSwitchTableViewCell
             let enable = indexPath.section == 0
@@ -244,6 +336,7 @@ class ConfigViewController: UITableViewController {
                                            : SettingsIcon.make(["checklist", "list.bullet"], tint: .brand)
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.backgroundColor = ThemeManager.backgroundColour
+            cell.control.isEnabled = !(enable && followHost)   // 跟随宿主时只显示宿主的值
             cell.control.lhSetOn(enable ? enableTweaks : customConfig, animated: false)
             cell.onChange = { [weak self] isOn in
                 if enable { self?.enablePressed(isOn) } else { self?.overrideConfigPressed(isOn) }
@@ -309,7 +402,14 @@ class ConfigViewController: UITableViewController {
             if let error = LHUserDefaults.standard.lastError {
                 return String(localizationKey: "Pull to refresh and retry reading settings.") + "\n" + error.localizedDescription
             }
-            return String(localizationKey: "Disabling tweaks skips all tweaks in this process. A process override replaces the whole record: bundle, then executable path, then default, then built-in settings. Restart the target app or respring SpringBoard to apply changes.")
+            var text = String(localizationKey: "Disabling tweaks skips all tweaks in this process. A process override replaces the whole record: bundle, then executable path, then default, then built-in settings. Restart the target app or respring SpringBoard to apply changes.")
+            if isExtension {
+                text += "\n\n" + String(localizationKey: followHost
+                    ? "This extension uses the host app's configuration. Changes to the host apply here too."
+                    : "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's.")
+                text += " " + String(localizationKey: "Changes apply the next time the extension starts; widgets and keyboards may need a respring.")
+            }
+            return text
         case 1:
             var help = String(localizationKey: "With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes.")
             if let error = tweakListError { help += "\n\n" + error }
@@ -326,7 +426,8 @@ class ConfigViewController: UITableViewController {
         let now = Date().timeIntervalSince1970
         if !force, preferencesReady, now - lastCompletedRefresh < 2 { return }
         loading = true
-        var remaining = 2
+        let enumerateExtensions = listsExtensions
+        var remaining = enumerateExtensions ? 3 : 2
         let finished: () -> Void = { [weak self] in
             remaining -= 1
             guard remaining == 0, let self = self else { return }
@@ -348,12 +449,21 @@ class ConfigViewController: UITableViewController {
                 self.hasShownSnapshot = self.preferencesReady
                 // 首次读完：灰显 → 正常用 0.2s 交叉淡入，而不是硬切。
                 UIView.transition(with: self.tableView, duration: 0.2, options: .transitionCrossDissolve,
-                                  animations: { self.tableView.reloadData() })
+                                  animations: { self.reloadTable() })
             }
         }
         LHUserDefaults.standard.reloadAsync { [weak self] success in
             if success { self?.preferencesReady = true }
             finished()
+        }
+        if enumerateExtensions, let service = launchService {
+            scanQueue.async {
+                let found = AppExtensionCatalog.extensions(ofApplication: service.bundle, name: service.name, bundleURL: nil)
+                DispatchQueue.main.async { [weak self] in
+                    self?.extensions = found
+                    finished()
+                }
+            }
         }
         let path = LHPaths.jailbreak("/usr/lib/TweakInject")
         scanQueue.async {
@@ -379,14 +489,19 @@ class ConfigViewController: UITableViewController {
 
     private func applySnapshot() {
         let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
+        var shown: [String: Any] = [:]
         if let service = launchService {
-            currentRecord = LHProcessConfiguration.record(in: configs, bundle: service.bundle, path: service.path) ?? [:]
-        } else { currentRecord = [:] }
-        enableTweaks = currentRecord["enableTweaks"] as? Bool ?? true
-        customConfig = currentRecord["customConfig"] as? Bool ?? false
-        allowDeny = (currentRecord["allowDeny"] as? Int) == 0 ? 0 : 1
+            // 1.6.0：跟随记录 {inheritBundle} 显示宿主生效的配置（以前会读到空记录，把「启用插件」显示成默认的开）。
+            let own = LHProcessConfiguration.ownRecord(in: configs, bundle: service.bundle)
+            followHost = service.isAppExtension && LHProcessConfiguration.inheritedHost(of: own, bundle: service.bundle) != nil
+            shown = LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path) ?? [:]
+            currentRecord = followHost ? [:] : shown
+        } else { currentRecord = [:]; followHost = false }
+        enableTweaks = shown["enableTweaks"] as? Bool ?? true
+        customConfig = shown["customConfig"] as? Bool ?? false
+        allowDeny = (shown["allowDeny"] as? Int) == 0 ? 0 : 1
         // Keep saved entries for temporarily uninstalled tweaks, including on scan failures.
-        var tweaks = (currentRecord["tweakConfigs"] as? [String: Bool] ?? [:])
+        var tweaks = (shown["tweakConfigs"] as? [String: Bool] ?? [:])
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
@@ -422,16 +537,23 @@ class ConfigViewController: UITableViewController {
 
     private func save() {
         guard isInteractive, let service = launchService else { return }
-        var record = currentRecord
-        record["enableTweaks"] = enableTweaks
-        record["customConfig"] = customConfig
-        record["allowDeny"] = allowDeny // 0 = Allow selected only; 1 = Deny selected.
-        record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
         let defaults = LHUserDefaults.standard
-        // 1.5.9.5：与继承的规则效果完全相同时不留独立记录（回到「继承默认」，不算已自定义）。
-        let keep = Self.differsFromInherited(record, service: service,
-                                             configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:])
-        defaults.setProcessConfiguration(keep ? record : nil, bundle: service.bundle, path: service.path)
+        if followHost && service.isAppExtension {
+            // 1.6.0：跟随记录只有这一个字段；注入端忽略跟随记录的其他字段。
+            defaults.setProcessConfiguration([LHProcessConfiguration.inheritBundleKey: service.hostBundle],
+                                             bundle: service.bundle, path: service.path)
+        } else {
+            var record = currentRecord
+            record.removeValue(forKey: LHProcessConfiguration.inheritBundleKey)
+            record["enableTweaks"] = enableTweaks
+            record["customConfig"] = customConfig
+            record["allowDeny"] = allowDeny // 0 = Allow selected only; 1 = Deny selected.
+            record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
+            // 1.5.9.5：与继承的规则效果完全相同时不留独立记录（回到「继承默认」，不算已自定义）。
+            let keep = Self.differsFromInherited(record, service: service,
+                                                 configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:])
+            defaults.setProcessConfiguration(keep ? record : nil, bundle: service.bundle, path: service.path)
+        }
         let saved = defaults.synchronize()
         if !saved { showPreferenceError() }
         applySnapshot() // No directory re-scan or second disk read after saving/resetting.
@@ -439,39 +561,42 @@ class ConfigViewController: UITableViewController {
         applyStateInPlace()
         if !saved {
             // 失败时开关已带动画拨回；动画结束后再整表刷新一次，让分区脚注显示错误信息。
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.tableView.reloadData() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.reloadTable() }
         }
     }
 
-    private func sectionCount(enable: Bool, custom: Bool) -> Int { !enable ? 1 : (custom ? 3 : 2) }
+    private func sectionCount(_ l: Layout) -> Int { l.follow || !l.enable ? 1 : (l.custom ? 3 : 2) }
 
-    /// 1.5.8：保存后就地同步界面。结构变化（总开关、自定义选择）用分区/行的插入删除动画；
+    /// 1.5.8：保存后就地同步界面。结构变化（总开关、自定义选择、跟随宿主、App 插件行）用分区/行的插入删除动画；
     /// 已显示的开关/分段控件仅在值不同时 setOn(_, animated: true)，正被拖动的开关不覆盖；
     /// 同时更新插件图标颜色、「已选 n/m」分区标题和头部徽章（applySnapshot 已调用 updateHeader）。
+    /// 1.6.0：旧状态取自上一次渲染（rendered），不再从表格结构反推——跟随宿主时 enableTweaks 仍可能为 true。
     private func applyStateInPlace() {
         guard isViewLoaded else { return }
-        // 表格当前显示的结构即保存前的状态（enableTweaks 等已在回调里改成新值）。
-        let oldCount = tableView.numberOfSections
-        let oldEnable = oldCount > 1
-        let oldCustom = oldCount > 1 && tableView.numberOfRows(inSection: 1) == 2
-        let newCount = sectionCount(enable: enableTweaks, custom: customConfig)
-        guard oldCount == sectionCount(enable: oldEnable, custom: oldCustom),
+        let new = layout
+        guard let old = rendered else { reloadTable(); return }
+        let oldCount = sectionCount(old), newCount = sectionCount(new)
+        guard tableView.numberOfSections == oldCount,
+              tableView.numberOfRows(inSection: 0) == (old.row1 ? 2 : 1),
+              oldCount < 2 || tableView.numberOfRows(inSection: 1) == (old.custom ? 2 : 1),
               oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == tweaksList.count else {
-            tableView.reloadData()
+            reloadTable()
             return
         }
-        if oldCount != newCount {
+        if old != new {
             tableView.beginUpdates()
-            if oldEnable != enableTweaks {
-                if enableTweaks { tableView.insertSections(IndexSet(1..<newCount), with: .fade) }
-                else { tableView.deleteSections(IndexSet(1..<oldCount), with: .fade) }
-            } else if customConfig {
-                tableView.insertRows(at: [IndexPath(row: 1, section: 1)], with: .fade)
-                tableView.insertSections(IndexSet(integer: 2), with: .fade)
-            } else {
-                tableView.deleteRows(at: [IndexPath(row: 1, section: 1)], with: .fade)
-                tableView.deleteSections(IndexSet(integer: 2), with: .fade)
+            if old.row1 != new.row1 {
+                if new.row1 { tableView.insertRows(at: [IndexPath(row: 1, section: 0)], with: .fade) }
+                else { tableView.deleteRows(at: [IndexPath(row: 1, section: 0)], with: .fade) }
             }
+            if newCount > oldCount { tableView.insertSections(IndexSet(oldCount..<newCount), with: .fade) }
+            else if newCount < oldCount { tableView.deleteSections(IndexSet(newCount..<oldCount), with: .fade) }
+            // 第 1 区新旧都在时，只增删它的第 1 行（分段控件）。
+            if min(oldCount, newCount) >= 2, old.custom != new.custom {
+                if new.custom { tableView.insertRows(at: [IndexPath(row: 1, section: 1)], with: .fade) }
+                else { tableView.deleteRows(at: [IndexPath(row: 1, section: 1)], with: .fade) }
+            }
+            rendered = new
             tableView.endUpdates()
             // 插入/删除后原来的首末行不会再走 willDisplay，圆角按新的行数重新套一次。
             for indexPath in tableView.indexPathsForVisibleRows ?? [] {
@@ -481,7 +606,12 @@ class ConfigViewController: UITableViewController {
         for indexPath in tableView.indexPathsForVisibleRows ?? [] {
             guard let cell = tableView.cellForRow(at: indexPath) else { continue }
             switch (indexPath.section, indexPath.row) {
-            case (0, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks, animated: true)
+            case (0, 0):
+                (cell as? SettingsSwitchTableViewCell)?.control.isEnabled = !followHost
+                (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks, animated: true)
+            case (0, 1):
+                if isExtension { (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(followHost, animated: true) }
+                else { cell.detailTextLabel?.text = pluginsCountText() }
             case (1, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(customConfig, animated: true)
             case (1, 1):
                 if let segment = (cell as? SegmentedCell)?.segment, segment.selectedSegmentIndex != allowDeny {
@@ -513,6 +643,16 @@ extension UISwitch {
     func lhSetOn(_ value: Bool, animated: Bool) {
         guard isOn != value, !isTracking else { return }
         setOn(value, animated: animated && window != nil)
+    }
+}
+
+/// 「App 插件」入口行：标题 + 右侧计数 + 箭头。
+final class ValueDisclosureCell: UITableViewCell {
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .value1, reuseIdentifier: reuseIdentifier)
+        textLabel?.lhAdjustsFontForContentSize()
+        detailTextLabel?.lhAdjustsFontForContentSize()
     }
 }
 

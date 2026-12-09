@@ -106,3 +106,29 @@
 "Allow mode with no tweaks selected: this process will load no tweaks." = "允许模式下未选择任何插件：此进程将不加载任何插件。";
 "Not Installed" = "未安装";
 "Delete" = "删除";
+
+/* 1.6.0 App extensions */
+"Following Host" = "跟随宿主";
+"Follow “%@”" = "跟随「%@」";
+"App Plugins" = "App 插件";
+"All Follow Host" = "全部跟随宿主";
+"Reset All to Default" = "全部恢复默认";
+"All %d extensions will use the configuration of “%@”. Their own configurations will be replaced." = "全部 %d 个扩展将使用「%@」的配置，它们各自的配置会被覆盖。";
+"Remove the records of all extensions of this app. They will use the default configuration." = "删除此 App 所有扩展的记录，它们将使用通用配置。";
+"This extension uses the host app's configuration. Changes to the host apply here too." = "此扩展使用宿主 App 的配置，宿主的修改会同步生效。";
+"App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's." = "App 扩展是独立进程。扩展没有自己的记录时使用通用配置，而不是宿主 App 的配置。";
+"Changes apply the next time the extension starts; widgets and keyboards may need a respring." = "扩展下次启动时生效；小组件和键盘可能需要注销。";
+"Widget" = "小组件";
+"Share" = "分享";
+"Notification Service" = "通知服务";
+"Notification Content" = "通知内容";
+"Keyboard" = "键盘";
+"Siri / Shortcuts" = "Siri/快捷指令";
+"File Provider" = "文件提供者";
+"Action" = "操作";
+"Photo Editing" = "照片编辑";
+"Broadcast" = "直播";
+"Call Directory" = "来电识别";
+"Safari" = "Safari";
+"VPN / Network" = "VPN/网络";
+"App Extension" = "App 扩展";

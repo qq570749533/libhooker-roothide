@@ -80,6 +80,7 @@ source_paths = [
     "UI/RootTableViewController.swift", "UI/Table View Cells/CellsCollection.swift",
     "UI/ConfigViewController.swift", "UI/LaunchServiceListView.swift",
     "UI/TweakCompatibilityList.swift", "Data Providers/launchd/launchd-list.m",
+    "UI/AppExtensionListView.swift", "Configs/AppExtensionCatalog.swift",
     "libhooker configurator-Bridging-Header.h",
 ]
 selected = "\n".join(roothide_source(read(APP / path)) for path in source_paths)

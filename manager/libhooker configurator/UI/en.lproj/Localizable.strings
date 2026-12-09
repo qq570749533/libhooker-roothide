@@ -123,3 +123,29 @@
 "Allow mode with no tweaks selected: this process will load no tweaks." = "Allow mode with no tweaks selected: this process will load no tweaks.";
 "Not Installed" = "Not Installed";
 "Delete" = "Delete";
+
+/* 1.6.0 App extensions */
+"Following Host" = "Following Host";
+"Follow “%@”" = "Follow “%@”";
+"App Plugins" = "App Plugins";
+"All Follow Host" = "All Follow Host";
+"Reset All to Default" = "Reset All to Default";
+"All %d extensions will use the configuration of “%@”. Their own configurations will be replaced." = "All %d extensions will use the configuration of “%@”. Their own configurations will be replaced.";
+"Remove the records of all extensions of this app. They will use the default configuration." = "Remove the records of all extensions of this app. They will use the default configuration.";
+"This extension uses the host app's configuration. Changes to the host apply here too." = "This extension uses the host app's configuration. Changes to the host apply here too.";
+"App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's." = "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's.";
+"Changes apply the next time the extension starts; widgets and keyboards may need a respring." = "Changes apply the next time the extension starts; widgets and keyboards may need a respring.";
+"Widget" = "Widget";
+"Share" = "Share";
+"Notification Service" = "Notification Service";
+"Notification Content" = "Notification Content";
+"Keyboard" = "Keyboard";
+"Siri / Shortcuts" = "Siri / Shortcuts";
+"File Provider" = "File Provider";
+"Action" = "Action";
+"Photo Editing" = "Photo Editing";
+"Broadcast" = "Broadcast";
+"Call Directory" = "Call Directory";
+"Safari" = "Safari";
+"VPN / Network" = "VPN / Network";
+"App Extension" = "App Extension";
