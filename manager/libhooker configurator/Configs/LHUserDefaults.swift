@@ -427,6 +427,10 @@ final class LHUserDefaults {
         }
         do {
             let url = urlProvider() // Resolve the current bootstrap through the API on each save.
+            // Hold the shared lock (also taken by CocoaReborn) from reading the latest file to the rename,
+            // so two writers cannot each apply their edit to the same old copy.
+            let lock = try LHPreferencesLock(for: url, fileManager: fileManager)
+            defer { lock.unlock() }
             var latest = try Self.read(at: url)
             persisted = latest
             for key in removed { latest.removeValue(forKey: key) }
@@ -480,4 +484,43 @@ final class LHUserDefaults {
             close(directoryFD)
         }
     }
+}
+
+/// Advisory lock shared by every writer of the libhooker preferences (Configurator, CocoaReborn).
+/// Writes replace the plist by rename, so the lock lives on a separate, stable file:
+/// `<plist path>.lock` next to it. Waits up to about 3 s, then fails the save rather than race.
+final class LHPreferencesLock {
+    private var fd: Int32
+
+    init(for url: URL, fileManager: FileManager) throws {
+        let directory = url.deletingLastPathComponent()
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o755])
+        let lockPath = url.path + ".lock"
+        fd = open(lockPath, O_RDONLY | O_CREAT | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil) }
+        // Keep the lock file openable by the mobile-user writer when root creates it.
+        if geteuid() == 0 { _ = fchown(fd, 501, 501) }
+        var attempts = 0
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let code = errno
+            guard code == EWOULDBLOCK || code == EINTR, attempts < 300 else {
+                close(fd)
+                fd = -1
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(code == EWOULDBLOCK ? EBUSY : code), userInfo: [
+                    NSLocalizedDescriptionKey: "Another app is saving the libhooker preferences. Try again."])
+            }
+            attempts += 1
+            usleep(10_000)
+        }
+    }
+
+    func unlock() {
+        guard fd >= 0 else { return }
+        _ = flock(fd, LOCK_UN)
+        close(fd)
+        fd = -1
+    }
+
+    deinit { unlock() }
 }
