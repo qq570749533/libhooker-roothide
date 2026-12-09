@@ -50,7 +50,8 @@ final class AppExtensionListView: BaseTableViewController {
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
         if indexPath.section == 0 {
             let row = bulkRows[indexPath.row]
-            cell.textLabel?.text = String(localizationKey: row == .followAll ? "All Follow Host" : "Reset All to Default")
+            cell.textLabel?.text = String(localizationKey: row == .followAll ? "All Follow Host"
+                : (summary.mode == .allow ? "Remove All from Allowlist" : "Reset All to Default"))
             cell.textLabel?.textColor = row == .followAll ? .lhAccent : .systemRed
             cell.detailTextLabel?.text = nil
             cell.imageView?.image = row == .followAll ? SettingsIcon.make(["link", "arrow.triangle.branch"], tint: .brand)
@@ -72,7 +73,9 @@ final class AppExtensionListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         if section == 0 {
-            return String(localizationKey: "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's.")
+            return String(localizationKey: summary.mode == .allow
+                ? "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host."
+                : "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's.")
         }
         return String(localizationKey: "Changes apply the next time the extension starts; widgets and keyboards may need a respring.")
     }
@@ -80,6 +83,7 @@ final class AppExtensionListView: BaseTableViewController {
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         if indexPath.section == 0 {
             tableView.deselectRow(at: indexPath, animated: true)
+            guard LHUserDefaults.standard.canWrite else { return }   // 设置读完之前不允许批量写
             bulkRows[indexPath.row] == .followAll ? confirmFollowAll() : confirmResetAll()
             return
         }
@@ -97,15 +101,18 @@ final class AppExtensionListView: BaseTableViewController {
                                                       extensions.count, host.name),
                                       preferredStyle: .alert)
         alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .default) { [weak self] _ in
-            self?.apply { [LHProcessConfiguration.inheritBundleKey: $0.hostBundle] }
+            self?.apply { LHProcessConfiguration.followRecord(host: $0.hostBundle) }
         })
         alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
     private func confirmResetAll() {
-        let alert = LHAlertController(title: String(localizationKey: "Reset All to Default"),
-                                      message: String(localizationKey: "Remove the records of all extensions of this app. They will use the default configuration."),
+        let allowlist = summary.mode == .allow
+        let alert = LHAlertController(title: String(localizationKey: allowlist ? "Remove All from Allowlist" : "Reset All to Default"),
+                                      message: String(localizationKey: allowlist
+                                        ? "Remove the records of all extensions of this app. In allowlist mode they will no longer load any tweaks."
+                                        : "Remove the records of all extensions of this app. They will use the default configuration."),
                                       preferredStyle: .alert)
         alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             self?.apply { _ in nil }
@@ -117,6 +124,7 @@ final class AppExtensionListView: BaseTableViewController {
     /// 批量写入：逐个排队，最后一次 synchronize()（一次原子写）。
     private func apply(_ record: (AppExtensionInfo) -> [String: Any]?) {
         let defaults = LHUserDefaults.standard
+        guard defaults.canWrite else { return }
         for info in extensions { defaults.setProcessConfiguration(record(info), bundle: info.bundle, path: info.path) }
         Haptics.warning()
         if !defaults.synchronize() { showPreferenceError() }

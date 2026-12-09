@@ -9,7 +9,7 @@
 import UIKit
 
 class RootTableViewController: BaseTableViewController {
-    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, restore, reset }
+    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, restore, reset, repairFile }
     private var globalRows: [GlobalRow] {
         #if LHC_ROOTHIDE
         return [.tweaks]   // 1.5.6：插件与网页插件合成一行两个开关卡片
@@ -19,7 +19,11 @@ class RootTableViewController: BaseTableViewController {
         #endif
     }
     #if LHC_ROOTHIDE
-    private let moreRows: [GlobalRow] = [.defaults, .restore, .reset]
+    /// 1.6.0：注入端忽略配置文件（符号链接、非普通文件、超过 4 MiB）时，顶部多一行「修复配置文件」。
+    private var moreRows: [GlobalRow] {
+        let rows: [GlobalRow] = [.defaults, .restore, .reset]
+        return LHUserDefaults.standard.problem != nil ? [.repairFile] + rows : rows
+    }
     private let moreSection = 3
     #else
     private let moreRows: [GlobalRow] = []
@@ -373,6 +377,16 @@ class RootTableViewController: BaseTableViewController {
         if indexPath.section == moreSection {
             let row = moreRows[indexPath.row]
             let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
+            if row == .repairFile {
+                cell.textLabel?.text = String(localizationKey: "Fix Preference File")
+                cell.textLabel?.textColor = .systemOrange
+                cell.textLabel?.font = LHFont.body()
+                cell.textLabel?.lhAdjustsFontForContentSize()
+                cell.accessoryView = nil
+                cell.accessoryType = .none
+                cell.imageView?.image = SettingsIcon.make(["exclamationmark.triangle.fill", "exclamationmark.circle.fill"], tint: .danger)
+                return cell
+            }
             cell.textLabel?.text = String(localizationKey: row == .reset ? "Reset Configuration"
                                                           : (row == .restore ? "Restore Backup" : "Default Configuration"))
             cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
@@ -422,7 +436,7 @@ class RootTableViewController: BaseTableViewController {
                 #else
                 return UITableViewCell()
                 #endif
-            case .compatibility, .defaults, .restore, .reset:
+            case .compatibility, .defaults, .restore, .reset, .repairFile:
                 let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
                 let row = globalRows[indexPath.row]
                 let key: String
@@ -513,6 +527,9 @@ class RootTableViewController: BaseTableViewController {
             return String(localizationKey: "Pull to refresh and retry reading settings.") + "\n" + error.localizedDescription
         }
         #if LHC_ROOTHIDE
+        if section == 1, LHUserDefaults.standard.problem != nil {
+            return String(localizationKey: "libhooker ignores the preference file (a symbolic link, not a regular file, or larger than 4 MB) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More.")
+        }
         if section == 1 {
             return String(localizationKey: "The global Tweaks switch disables all tweak injection. Webpage tweaks also require this switch. Changes take effect when each process restarts.")
         }
@@ -536,6 +553,12 @@ class RootTableViewController: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         // 1.5.8：会 push 的行保持选中，返回时随转场渐隐（viewWillAppear）；其余行立即取消选中。
+        // moreRows can change (repair row) between a reload and the tap; never index past it.
+        guard indexPath.section != moreSection || moreRows.indices.contains(indexPath.row) else {
+            tableView.deselectRow(at: indexPath, animated: true)
+            tableView.reloadData()
+            return
+        }
         let row: GlobalRow? = indexPath.section == moreSection ? moreRows[indexPath.row]
             : (indexPath.section == 1 ? globalRows[indexPath.row] : nil)
         let pushes = indexPath.section == 2 || row == .defaults || row == .compatibility
@@ -558,21 +581,29 @@ class RootTableViewController: BaseTableViewController {
                 showBackups(from: tableView.cellForRow(at: indexPath))
                 #endif
                 break
+            case .repairFile:
+                #if LHC_ROOTHIDE
+                offerFileRepair()
+                #endif
+                break
             case .reset:
+                #if LHC_ROOTHIDE
+                guard LHUserDefaults.standard.problem == nil else { offerFileRepair(); return }
+                #endif
                 let alert = LHAlertController(title: String(localizationKey: "Reset Configuration"),
                                               message: String(localizationKey: LHUserDefaults.standard.mode == .allow
-                                                ? "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed."
+                                                ? "The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed."
                                                 : "Tweak configurations for all processes will be reset"),
                                               preferredStyle: .alert)
                 alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
-                    Haptics.warning()
                     #if LHC_ROOTHIDE
-                    // 只重置当前模式；白名单下保留屏蔽的 default，另一种模式的配置不动。
-                    LHUserDefaults.standard.set(LHUserDefaults.standard.mode == .allow
-                        ? LHConfigMigration.freshAllow(seeds: []) : nil, forKey: "tweakconfigs")
+                    // 先备份；备份失败就不重置。按文件里最新的模式重置（在锁内决定），另一种模式的配置不动。
+                    guard self.backupBeforeReplacing() else { return }
+                    LHUserDefaults.standard.update(LHConfigMigration.resettingActive())
                     #else
                     LHUserDefaults.standard.set(nil, forKey: "tweakconfigs")
                     #endif
+                    Haptics.warning()
                     #if !LHC_ROOTHIDE
                     LHUserDefaults.standard.set(nil, forKey: "memPrefs")
                     #endif
@@ -652,14 +683,14 @@ extension RootTableViewController {
                     self?.performModeSwitch(to: .allow, seed: .keep)
                 })
                 sheet.addAction(LHAlertAction(title: String(localizationKey: "Regenerate…"), style: .default) { [weak self] _ in
-                    self?.presentAllowlistSetup(hasStash: true)
+                    self?.presentAllowlistSetup()
                 })
             } else {
                 sheet.addAction(LHAlertAction(title: String(localizationKey: "Generate from Current Configuration"), style: .default) { [weak self] _ in
-                    self?.presentAllowlistSetup(hasStash: false, convert: true)
+                    self?.presentAllowlistSetup(convert: true)
                 })
                 sheet.addAction(LHAlertAction(title: String(localizationKey: "Empty Allowlist (Recommended Only)"), style: .default) { [weak self] _ in
-                    self?.presentAllowlistSetup(hasStash: false, convert: false)
+                    self?.presentAllowlistSetup(convert: false)
                 })
             }
         } else {
@@ -682,14 +713,10 @@ extension RootTableViewController {
         present(sheet, animated: true)
     }
 
-    private func presentAllowlistSetup(hasStash: Bool, convert: Bool? = nil) {
-        _ = hasStash
+    private func presentAllowlistSetup(convert: Bool? = nil) {
         let setup = AllowlistSetupViewController(style: .insetGroupedCompat)
         setup.convert = convert ?? true
         setup.askSource = convert == nil
-        setup.onConfirm = { [weak self] seed in
-            self?.performModeSwitch(to: .allow, seed: seed)
-        }
         // 1.6.0：与其它提示同款的卡片弹窗（以前是整页 sheet）。
         let alert = LHAlertController(title: String(localizationKey: "Allowlist Mode"), message: nil, preferredStyle: .alert)
         alert.contentController = setup
@@ -707,24 +734,24 @@ extension RootTableViewController {
     fileprivate func performModeSwitch(to target: LHConfigMode, seed: LHSwitchSeed) {
         let defaults = LHUserDefaults.standard
         if case .keep = seed {} else if let stash = defaults.dictionary(forKey: LHConfigMode.stashKey), !stash.isEmpty {
-            do { try LHConfigMigration.backup(LHPaths.preferencesURL()) } catch {
-                let alert = LHAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
-                                              message: String(localizationKey: "The backup could not be created, so nothing was changed.") + "\n\n" + error.localizedDescription,
-                                              preferredStyle: .alert)
-                alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
-                present(alert, animated: true)
-                return
-            }
+            guard backupBeforeReplacing() else { return }
         }
         modeSwitchInFlight = true
         updateModeItem()
-        defaults.update(LHConfigMigration.switching(to: target, seed: seed))
+        // 在锁内对最新文件判断：文件已经是目标模式（另一处刚切过）时什么也不改，也不提示「已切换」。
+        var changed = false
+        let switching = LHConfigMigration.switching(to: target, seed: seed)
+        defaults.update { root in
+            changed = LHConfigMode.current(in: root) != target
+            return switching(root)
+        }
         let saved = defaults.synchronize()
         modeSwitchInFlight = false
-        Haptics.warning()
         updateModeItem()
         tableView.reloadData()
         guard saved else { showPreferenceError(); return }
+        guard changed else { return }
+        Haptics.warning()
         // 切换后提示重启用户空间；确认即重启（运行中的进程要重启后才按新模式注入）。
         let alert = LHAlertController(title: String(localizationKey: target == .allow ? "Allowlist Mode On" : "Denylist Mode On"),
                                       message: String(localizationKey: "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then."),
@@ -768,6 +795,56 @@ extension RootTableViewController {
         present(alert, animated: true)
     }
 
+    /// Backs up the whole file before a reset, restore, repair or a switch that overwrites the stash.
+    /// Shows an alert and returns false when that fails (the caller then changes nothing).
+    fileprivate func backupBeforeReplacing(prune: Bool = true) -> Bool {
+        do {
+            try LHConfigMigration.backup(LHPaths.preferencesURL(), prune: prune)
+            return true
+        } catch {
+            showSettingsError(String(localizationKey: "The backup could not be created, so nothing was changed."), error)
+            return false
+        }
+    }
+
+    fileprivate func showSettingsError(_ message: String, _ error: Error) {
+        let alert = LHAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
+                                      message: message + "\n\n" + error.localizedDescription,
+                                      preferredStyle: .alert)
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
+        present(alert, animated: true)
+    }
+
+    /// 1.6.0：配置文件被注入端忽略（符号链接、非普通文件、超过 4 MiB，注入端因此全部加载）时的修复：
+    /// 先备份，再换成一个普通文件——符号链接的目标可读时复制它的内容，否则重置为空配置。
+    fileprivate func offerFileRepair() {
+        guard let problem = LHUserDefaults.standard.problem else { return }
+        let reason: String
+        switch problem.kind {
+        case .symbolicLink: reason = "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process."
+        case .notRegularFile: reason = "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process."
+        case .tooLarge: reason = "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process."
+        }
+        let alert = LHAlertController(title: String(localizationKey: "Fix Preference File"),
+                                      message: String(localizationKey: reason) + "\n\n" + String(localizationKey: "A backup is made first."),
+                                      preferredStyle: .alert)
+        let replace: (([String: Any]?) -> Void) = { [weak self] tree in
+            guard let self = self, self.backupBeforeReplacing() else { return }
+            let defaults = LHUserDefaults.standard
+            defaults.replaceWholeFile(with: tree)
+            if !defaults.synchronize() { self.showPreferenceError() }
+            Haptics.warning()
+            self.updateModeItem()
+            self.tableView.reloadData()
+        }
+        if problem.kind == .symbolicLink && problem.targetReadable {
+            alert.addAction(LHAlertAction(title: String(localizationKey: "Replace with a Regular Copy"), style: .default) { _ in replace(nil) })
+        }
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Reset Configuration"), style: .destructive) { _ in replace([:]) })
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        present(alert, animated: true)
+    }
+
     fileprivate func showBackups(from cell: UITableViewCell?) {
         let url = LHPaths.preferencesURL()
         let backups = LHConfigMigration.backups(of: url)
@@ -790,23 +867,26 @@ extension RootTableViewController {
         display.dateStyle = .medium
         display.timeStyle = .medium
         for backup in backups {
-            let stamp = String(backup.lastPathComponent.suffix(15))
-            var title = parser.date(from: stamp).map { display.string(from: $0) } ?? stamp
+            let stamp = LHConfigMigration.backupStamp(backup)
+            var title = parser.date(from: stamp.time).map { display.string(from: $0) } ?? stamp.time
+            if stamp.sequence > 0 { title += " (\(stamp.sequence + 1))" }
             if let tree = try? LHConfigMigration.readBackup(backup) {
                 title += " · " + String(localizationKey: LHConfigMode.current(in: tree) == .allow ? "Allowlist Mode" : "Denylist Mode")
             }
             sheet.addAction(LHAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self = self else { return }
                 let defaults = LHUserDefaults.standard
-                do {
-                    let tree = try LHConfigMigration.readBackup(backup)
-                    // 先备份当前状态，恢复选错了还能再恢复回来；备份失败就不恢复。
-                    try LHConfigMigration.backup(url)
-                    defaults.update { _ in tree }
-                    if !defaults.synchronize() { self.showPreferenceError() }
-                } catch {
-                    self.showPreferenceError()
+                let tree: [String: Any]
+                do { tree = try LHConfigMigration.readBackup(backup) } catch {
+                    self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
+                    return
                 }
+                // 先备份当前状态（恢复选错了还能再恢复回来；备份失败就不恢复），这时还不清理旧备份；
+                // 恢复之后再清理，且永远保留刚选中的这一份。
+                guard self.backupBeforeReplacing(prune: false) else { return }
+                defaults.replaceWholeFile(with: tree)
+                if !defaults.synchronize() { self.showPreferenceError() }
+                LHConfigMigration.pruneBackups(of: url, protecting: backup)
                 Haptics.warning()
                 self.updateModeItem()
                 self.tableView.reloadData()

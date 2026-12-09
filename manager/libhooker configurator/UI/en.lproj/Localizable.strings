@@ -204,11 +204,9 @@
 "Reboot userspace from your jailbreak app instead." = "Reboot userspace from your jailbreak app instead.";
 "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then." = "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then.";
 "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair.";
-"The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed.";
 "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it." = "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it.";
 
 /* 1.6.0 bulk select */
-"Select All" = "Select All";
 "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results." = "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results.";
 "Allow All (%d)" = "Allow All (%d)";
 "Remove All (%d)" = "Remove All (%d)";
@@ -216,3 +214,16 @@
 "Enable All (%d)" = "Enable All (%d)";
 "Disable All (%d)" = "Disable All (%d)";
 "Allow Highlighted (%d)" = "Allow Highlighted (%d)";
+"Batch" = "Batch";
+"Fix Preference File" = "Fix Preference File";
+"libhooker ignores the preference file (a symbolic link, not a regular file, or larger than 4 MB) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More." = "libhooker ignores the preference file (a symbolic link, not a regular file, or larger than 4 MB) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More.";
+"The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed." = "The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed.";
+"The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process." = "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process.";
+"The preference file is not a regular file. libhooker ignores it and loads every tweak into every process." = "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process.";
+"The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process." = "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process.";
+"A backup is made first." = "A backup is made first.";
+"Replace with a Regular Copy" = "Replace with a Regular Copy";
+"App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host." = "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host.";
+"Remove All from Allowlist" = "Remove All from Allowlist";
+"Remove the records of all extensions of this app. In allowlist mode they will no longer load any tweaks." = "Remove the records of all extensions of this app. In allowlist mode they will no longer load any tweaks.";
+"The backup could not be read, so nothing was changed." = "The backup could not be read, so nothing was changed.";

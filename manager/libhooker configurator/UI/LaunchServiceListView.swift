@@ -39,9 +39,25 @@ extension LaunchService {
 
 /// 1.6.0：已装插件的 Filter 直接点名的进程（Bundles 里的 bundle id、Executables 里的可执行文件名）。
 /// 只看点名，不展开 com.apple.UIKit 这类框架过滤（那会命中所有 App）；Classes 需要运行时，忽略。
+/// 与注入端（injector.c filter_matches）一致：Executables 区分大小写；Bundles/Classes/Executables 不是数组、
+/// 或含非字符串元素时注入端整个 Filter 不匹配，这里整个插件跳过。
 struct TweakTargets {
     private(set) var bundles: [String: Int] = [:]
     private(set) var executables: [String: Int] = [:]
+    /// Filter plists are tiny; a larger file is not one.
+    static let maxFilterBytes = 1024 * 1024
+
+    /// nil when present but not an array of strings; [] when missing.
+    private static func strings(_ value: Any?) -> [String]? {
+        guard let value = value else { return [] }
+        guard let array = value as? [Any] else { return nil }
+        var result: [String] = []
+        for element in array {
+            guard let string = element as? String else { return nil }
+            result.append(string)
+        }
+        return result
+    }
 
     static func scan() -> TweakTargets {
         var targets = TweakTargets()
@@ -49,12 +65,16 @@ struct TweakTargets {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return targets }
         let dylibs = Set(names.filter { $0.hasSuffix(".dylib") }.map { String($0.dropLast(6)) })
         for name in names where name.hasSuffix(".plist") && dylibs.contains(String(name.dropLast(6))) {
-            let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
-            guard let data = try? Data(contentsOf: url),
+            // Only a regular, small file (fstat after a non-blocking open): never a FIFO, device or huge file.
+            // Symbolic links are followed because the engine (CFURL) follows them too.
+            guard case .data(let data)? = try? lhReadRegularFile(directory + "/" + name, follow: true, maxBytes: maxFilterBytes),
                   let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
-                  let filter = plist["Filter"] as? [String: Any] else { continue }
-            for id in Set(filter["Bundles"] as? [String] ?? []) { targets.bundles[id, default: 0] += 1 }
-            for exe in Set((filter["Executables"] as? [String] ?? []).map { $0.lowercased() }) { targets.executables[exe, default: 0] += 1 }
+                  let filter = plist["Filter"] as? [String: Any],
+                  plist["IsTweakManager"] == nil || LHStrict.bool(plist["IsTweakManager"]) != nil,
+                  let bundles = strings(filter["Bundles"]), strings(filter["Classes"]) != nil,
+                  let executables = strings(filter["Executables"]) else { continue }
+            for id in Set(bundles) { targets.bundles[id, default: 0] += 1 }
+            for exe in Set(executables) { targets.executables[exe, default: 0] += 1 }
         }
         return targets
     }
@@ -62,7 +82,7 @@ struct TweakTargets {
     /// 点名这个进程的插件数（0 = 没有插件会 hook 它）。
     func count(for service: LaunchService) -> Int {
         let byBundle = service.bundle.isEmpty ? 0 : bundles[service.bundle] ?? 0
-        let exe = (service.path as NSString).lastPathComponent.lowercased()
+        let exe = (service.path as NSString).lastPathComponent
         let byExe = exe.isEmpty ? 0 : executables[exe] ?? 0
         return max(byBundle, byExe)
     }
@@ -151,9 +171,10 @@ class LaunchServiceListView: BaseTableViewController {
         definesPresentationContext = true
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
-        // 1.6.0：右上角「全选」——对当前列表（含搜索结果）一键允许/取消（白名单），或一键开启/关闭插件（黑名单）。
-        navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Select All"), style: .plain,
+        // 1.6.0：右上角「批量」——对当前列表（含搜索结果）一键允许/取消（白名单），或一键开启/关闭插件（黑名单）。
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Batch"), style: .plain,
                                                             target: self, action: #selector(showBulkActions))
+        navigationItem.rightBarButtonItem?.isEnabled = LHUserDefaults.standard.canWrite
         tableView.register(ProcessListCell.self, forCellReuseIdentifier: "ProcessListCell")
         listStatus = String(localizationKey: "Loading process list…")
         refreshControl = UIRefreshControl()
@@ -331,64 +352,53 @@ class LaunchServiceListView: BaseTableViewController {
     }
 
     @objc private func showBulkActions() {
+        // 设置还没读完（或读取失败）时快照是空的黑名单，按它批量写会放开几十个进程。
+        guard LHUserDefaults.standard.canWrite else { return }
         let targets = bulkTargets
         guard !targets.isEmpty else { return }
         let summary = self.summary
-        let nonSpringBoard = targets.filter { $0.bundle != LaunchService.SpringBoard.bundle }
+        // 只用于显示数量；真正写入时在锁内按最新文件、用注入端规则逐个重新判断（LHConfigMigration.bulk）。
+        let unprotected = targets.filter { !LHConfigMigration.protectedBundles.contains($0.bundle) }
         let alert: LHAlertController
         if allowlist {
-            let toAllow = targets.filter { !summary.isAllowed($0) }
-            let toRemove = nonSpringBoard.filter { summary.isAllowed($0) }
-            alert = LHAlertController(title: String(localizationKey: "Select All"),
+            let toAllow = targets.filter { !summary.isEnabled($0) }
+            let toRemove = unprotected.filter { summary.isEnabled($0) }
+            alert = LHAlertController(title: String(localizationKey: "Batch"),
                                       message: String(format: String(localizationKey: "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results."),
                                                       targets.count, targets.count - toAllow.count, toAllow.count),
                                       preferredStyle: .alert)
             let hooked = toAllow.filter { tweakTargets.isTargeted($0) }
             if !hooked.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Allow Highlighted (%d)"), hooked.count), style: .default) { [weak self] _ in
-                    self?.applyBulk(hooked) { defaults, service in
-                        defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path)
-                    }
+                    self?.applyBulk(.allow, hooked, mode: .allow)
                 })
             }
             if !toAllow.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Allow All (%d)"), toAllow.count), style: .default) { [weak self] _ in
-                    self?.applyBulk(toAllow) { defaults, service in
-                        defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path)
-                    }
+                    self?.applyBulk(.allow, toAllow, mode: .allow)
                 })
             }
             if !toRemove.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Remove All (%d)"), toRemove.count), style: .destructive) { [weak self] _ in
-                    self?.applyBulk(toRemove) { defaults, service in
-                        defaults.removeFromAllowlist(bundle: service.bundle, path: service.path)
-                    }
+                    self?.applyBulk(.remove, toRemove, mode: .allow)
                 })
             }
         } else {
-            let isOff: (LaunchService) -> Bool = { !summary.follows($0) && LHStrict.bool(summary.record(for: $0)?["enableTweaks"]) == false }
-            let toEnable = targets.filter(isOff)
-            let toDisable = nonSpringBoard.filter { !isOff($0) && !summary.follows($0) }
-            alert = LHAlertController(title: String(localizationKey: "Select All"),
+            // 与注入端相同的判断（default 关闭时没有记录的进程也是关闭的）；跟随宿主的扩展由宿主决定，不动。
+            let toEnable = targets.filter { !summary.follows($0) && !summary.isEnabled($0) }
+            let toDisable = unprotected.filter { !summary.follows($0) && summary.isEnabled($0) }
+            alert = LHAlertController(title: String(localizationKey: "Batch"),
                                       message: String(format: String(localizationKey: "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results."),
                                                       targets.count, toEnable.count),
                                       preferredStyle: .alert)
             if !toEnable.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Enable All (%d)"), toEnable.count), style: .default) { [weak self] _ in
-                    self?.applyBulk(toEnable) { defaults, service in
-                        var record = summary.record(for: service) ?? [:]
-                        record["enableTweaks"] = true
-                        defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
-                    }
+                    self?.applyBulk(.enable, toEnable, mode: .deny)
                 })
             }
             if !toDisable.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Disable All (%d)"), toDisable.count), style: .destructive) { [weak self] _ in
-                    self?.applyBulk(toDisable) { defaults, service in
-                        var record = summary.record(for: service) ?? [:]
-                        record["enableTweaks"] = false
-                        defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
-                    }
+                    self?.applyBulk(.disable, toDisable, mode: .deny)
                 })
             }
         }
@@ -396,10 +406,12 @@ class LaunchServiceListView: BaseTableViewController {
         present(alert, animated: true)
     }
 
-    /// 逐个排队，最后一次 synchronize()（一次原子写）。
-    private func applyBulk(_ services: [LaunchService], _ edit: (LHUserDefaults, LaunchService) -> Void) {
+    /// 一次排队、一次 synchronize()（一次原子写）；每个进程在锁内对最新文件重新判断并归一化。
+    private func applyBulk(_ edit: LHBulkEdit, _ services: [LaunchService], mode: LHConfigMode, protecting: Bool = true) {
         let defaults = LHUserDefaults.standard
-        for service in services { edit(defaults, service) }
+        guard defaults.canWrite else { return }
+        let keys = services.map { LHProcessKey(bundle: $0.bundle, path: $0.path) }
+        defaults.updateActiveConfigs(in: mode, LHConfigMigration.bulk(edit, keys, mode: mode, protecting: protecting))
         Haptics.warning()
         if !defaults.synchronize() { showPreferenceError() }
         UIView.transition(with: tableView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction],
@@ -419,6 +431,7 @@ class LaunchServiceListView: BaseTableViewController {
     override func tableView(_ tableView: UITableView,
                             trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let service = self.service(at: indexPath)
+        guard LHUserDefaults.standard.canWrite else { return nil }   // 设置读完之前不允许写
         if allowlist && !isOrphan(service) {
             let allowed = summary.isAllowed(service)
             let title = String(localizationKey: allowed ? "Remove" : "Allow")
@@ -426,9 +439,10 @@ class LaunchServiceListView: BaseTableViewController {
                 guard let self = self else { done(false); return }
                 let defaults = LHUserDefaults.standard
                 // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入），
-                // 仍有启用的路径记录时改写一条屏蔽记录盖住它。
-                if allowed { defaults.removeFromAllowlist(bundle: service.bundle, path: service.path) }
-                else { defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path) }
+                // 仍有启用的路径记录时改写一条屏蔽记录盖住它。在锁内按最新文件决定；单个操作不受保护名单限制。
+                let key = [LHProcessKey(bundle: service.bundle, path: service.path)]
+                defaults.updateActiveConfigs(in: .allow, LHConfigMigration.bulk(allowed ? .remove : .allow, key,
+                                                                                mode: .allow, protecting: false))
                 let saved = defaults.synchronize()
                 Haptics.selection()
                 if !saved { self.showPreferenceError() }
@@ -558,6 +572,11 @@ class LaunchServiceListView: BaseTableViewController {
         guard isVisible else { refreshControl?.endRefreshing(); return }
         guard !isFetching else { refreshPending = true; return }
         isFetching = true
+        // 列表页也读一次最新设置（可能是在首页读完之前进来的）；读完后才允许批量/左滑写入。
+        LHUserDefaults.standard.reloadAsync { [weak self] _ in
+            guard let self = self, !self.services.isEmpty else { return }
+            self.updateSearchResults(for: self.searchController)
+        }
         let filter = serviceFilter
         // Read on the main thread (LHUserDefaults is main-owned); resolve hosts in the background.
         let configured = ConfigSummary.customizedBundles.subtracting([LaunchService.SpringBoard.bundle])
@@ -670,6 +689,7 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
         }
         updateSegmentHeader()
         updateEmptyState(searching: !text.isEmpty)
+        navigationItem.rightBarButtonItem?.isEnabled = LHUserDefaults.standard.canWrite
         tableView.reloadData()
     }
 

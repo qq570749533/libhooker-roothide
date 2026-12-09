@@ -44,9 +44,14 @@ int LHRebootUserspace(void) {
     posix_spawnattr_t attr;
     int code = posix_spawnattr_init(&attr);
     if (code) return code;
-    posix_spawnattr_set_persona_np(&attr, 99, LH_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
-    posix_spawnattr_set_persona_uid_np(&attr, 0);
-    posix_spawnattr_set_persona_gid_np(&attr, 0);
+    // Without the root persona launchctl would run as mobile and fail with a misleading error.
+    code = posix_spawnattr_set_persona_np(&attr, 99, LH_POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE);
+    if (!code) code = posix_spawnattr_set_persona_uid_np(&attr, 0);
+    if (!code) code = posix_spawnattr_set_persona_gid_np(&attr, 0);
+    if (code) {
+        posix_spawnattr_destroy(&attr);
+        return code;
+    }
     const char *argv[] = {"launchctl", "reboot", "userspace", NULL};
     pid_t pid = 0;
     code = posix_spawn(&pid, launchctl.fileSystemRepresentation, NULL, &attr, (char *const *)argv, environ);

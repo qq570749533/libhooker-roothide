@@ -259,16 +259,21 @@ class ConfigViewController: UITableViewController {
         save()
     }
 
-    /// 1.6.0：打开 = 写 {inheritBundle: 宿主}；关闭 = 以宿主当前生效的配置为起点另存为扩展自己的记录
-    /// （与默认相同时 differsFromInherited 会删掉记录，扩展自然回到默认）。
+    /// 1.6.0：打开 = 写跟随记录 {inheritBundle: 宿主, enableTweaks: false}；关闭 = 把扩展此刻实际生效的配置
+    /// （按注入端规则解析：宿主记录；宿主没有记录或宿主自己也在跟随时 = 默认 / 白名单下不注入）另存为扩展
+    /// 自己的记录。与继承的效果相同时 differsFromInherited 会删掉记录。
     private func followPressed(_ isOn: Bool) {
         guard isInteractive, let service = launchService, service.isAppExtension else { return }
         if !isOn {
             let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
-            var start = LHProcessConfiguration.ownRecord(in: configs, bundle: service.hostBundle)
-                ?? (allowlist ? LHConfigMigration.blockedDefault : configs["default"] as? [String: Any] ?? [:])
+            var start = LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path,
+                                                               allowlist: allowlist)
+                ?? (allowlist ? LHConfigMigration.blockedDefault : [:])
             start.removeValue(forKey: LHProcessConfiguration.inheritBundleKey)
             currentRecord = start
+            enableTweaks = LHProcessConfiguration.recordEnabled(start, allowlist: allowlist)
+            customConfig = LHStrict.bool(start["customConfig"]) ?? false
+            allowDeny = LHStrict.int(start["allowDeny"]) == 0 ? 0 : 1
         }
         followHost = isOn
         save()
@@ -315,8 +320,13 @@ class ConfigViewController: UITableViewController {
         alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
+            // 在锁内按最新文件决定（另一个 App 可能刚加了路径记录或切换了模式）。
             if self.allowlist { defaults.removeFromAllowlist(bundle: service.bundle, path: service.path) }
-            else { defaults.setProcessConfiguration(nil, bundle: service.bundle, path: service.path) }
+            else {
+                defaults.updateActiveConfigs(in: .deny) {
+                    LHProcessConfiguration.setting(nil, in: $0, bundle: service.bundle, path: service.path)
+                }
+            }
             Haptics.warning()
             if !defaults.synchronize() { self.showPreferenceError() }
             self.applySnapshot()
@@ -441,7 +451,9 @@ class ConfigViewController: UITableViewController {
             if isExtension {
                 text += "\n\n" + String(localizationKey: followHost
                     ? "This extension uses the host app's configuration. Changes to the host apply here too."
-                    : "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's.")
+                    : (allowlist
+                        ? "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host."
+                        : "App extensions run as separate processes. Without its own record an extension uses the default configuration, not the host app's."))
                 text += " " + String(localizationKey: "Changes apply the next time the extension starts; widgets and keyboards may need a respring.")
             }
             return text
@@ -548,7 +560,7 @@ class ConfigViewController: UITableViewController {
         } else { currentRecord = [:]; followHost = false }
         ignoredTweakList = LHProcessConfiguration.hasIgnoredTweakList(shown)
         // 1.6.0：与注入端同样严格的类型判断（<false/> 不是 allowDeny 0，整数 0/1 不是布尔）。
-        enableTweaks = LHStrict.bool(shown["enableTweaks"]) ?? true
+        enableTweaks = LHProcessConfiguration.recordEnabled(shown, allowlist: allowlist)
         customConfig = LHStrict.bool(shown["customConfig"]) ?? false
         allowDeny = LHStrict.int(shown["allowDeny"]) == 0 ? 0 : 1
         // Keep saved entries for temporarily uninstalled tweaks, including on scan failures.
@@ -570,9 +582,11 @@ class ConfigViewController: UITableViewController {
         let defaults = LHUserDefaults.standard
         ignoredTweakList = false   // 下面按当前开关重写 tweakConfigs
         if followHost && service.isAppExtension {
-            // 1.6.0：跟随记录只有这一个字段；注入端忽略跟随记录的其他字段。
-            defaults.setProcessConfiguration([LHProcessConfiguration.inheritBundleKey: service.hostBundle],
-                                             bundle: service.bundle, path: service.path)
+            // 1.6.0：新注入端只看 inheritBundle；enableTweaks: false 让不认识跟随的旧注入端屏蔽而不是全部加载。
+            let follow = LHProcessConfiguration.followRecord(host: service.hostBundle)
+            defaults.updateActiveConfigs(in: mode) {
+                LHProcessConfiguration.setting(follow, in: $0, bundle: service.bundle, path: service.path)
+            }
         } else {
             var record = currentRecord
             record.removeValue(forKey: LHProcessConfiguration.inheritBundleKey)
@@ -582,13 +596,16 @@ class ConfigViewController: UITableViewController {
             record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
             // 1.5.9.5：与继承的规则效果完全相同时不留独立记录（回到「继承默认」，不算已自定义）。
             // 1.6.0：比较时按注入端的严格规则归一化；关闭的记录其他字段无效（不再留下「已自定义」残留）。
-            let keep = LHProcessConfiguration.differsFromInherited(record, bundle: service.bundle, path: service.path,
-                                                                   configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:],
-                                                                   allowlist: allowlist)
-            defaults.setProcessConfiguration(keep ? record : nil, bundle: service.bundle, path: service.path)
+            // 比较在锁内对最新文件做（另一个 App 可能刚改了它继承的路径/默认记录），模式已变时不写。
+            defaults.setNormalizedProcessConfiguration(record, bundle: service.bundle, path: service.path, mode: mode)
         }
         let saved = defaults.synchronize()
         if !saved { showPreferenceError() }
+        if saved, defaults.mode != mode {
+            // 文件已被切换到另一种模式：这次修改没有写入，这一页显示的也不是当前那套配置。
+            navigationController?.popToRootViewController(animated: true)
+            return
+        }
         applySnapshot() // No directory re-scan or second disk read after saving/resetting.
         // 1.5.8：不再整表 reloadData（会重建刚被拨动的开关，系统滑动动画被打断）；只做增删分区/行并就地更新。
         applyStateInPlace()

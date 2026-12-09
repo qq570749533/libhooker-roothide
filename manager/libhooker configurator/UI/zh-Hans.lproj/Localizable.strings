@@ -188,11 +188,9 @@
 "Reboot userspace from your jailbreak app instead." = "请改用越狱 App 重启用户空间。";
 "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then." = "重启用户空间后新模式才对所有进程生效；在此之前，已在运行的进程保持原状态。";
 "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "默认规则被外部修改，白名单可能失效。点左上角的模式按钮修复。";
-"The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "将清空白名单（只保留屏蔽的默认规则）。已保存的黑名单配置不受影响。";
 "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it." = "保存的插件列表格式有误，libhooker 会忽略它并加载所有插件。在此保存会重写列表。";
 
 /* 1.6.0 bulk select */
-"Select All" = "全选";
 "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results." = "当前列表 %d 个：已允许 %d 个，未允许 %d 个。只作用于当前显示的列表（含搜索结果）。";
 "Allow All (%d)" = "全部允许（%d）";
 "Remove All (%d)" = "全部移出（%d）";
@@ -200,3 +198,16 @@
 "Enable All (%d)" = "全部开启插件（%d）";
 "Disable All (%d)" = "全部关闭插件（%d）";
 "Allow Highlighted (%d)" = "允许高亮的（%d）";
+"Batch" = "批量";
+"Fix Preference File" = "修复配置文件";
+"libhooker ignores the preference file (a symbolic link, not a regular file, or larger than 4 MB) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More." = "libhooker 不会使用这个配置文件（它是符号链接、不是普通文件，或超过 4 MB），因此所有进程都会加载全部插件。下面显示的就是现在实际生效的情况。请在「更多」里点「修复配置文件」。";
+"The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed." = "白名单将重置为只允许 SpringBoard、设置和网页内容。重置前会先备份；已保存的黑名单配置不受影响。";
+"The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process." = "配置文件是一个符号链接。libhooker 不会跟随它，因此所有进程都会加载全部插件。";
+"The preference file is not a regular file. libhooker ignores it and loads every tweak into every process." = "配置文件不是普通文件。libhooker 会忽略它，因此所有进程都会加载全部插件。";
+"The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process." = "配置文件超过 4 MB。libhooker 会忽略它，因此所有进程都会加载全部插件。";
+"A backup is made first." = "修复前会先备份。";
+"Replace with a Regular Copy" = "换成普通文件（保留内容）";
+"App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host." = "App 扩展是独立进程。白名单模式下，没有自己记录的扩展不加载插件；除非设置为跟随宿主，否则不会使用宿主 App 的配置。";
+"Remove All from Allowlist" = "全部移出白名单";
+"Remove the records of all extensions of this app. In allowlist mode they will no longer load any tweaks." = "删除此 App 所有扩展的记录。白名单模式下它们将不再加载任何插件。";
+"The backup could not be read, so nothing was changed." = "无法读取这份备份，未做任何修改。";
