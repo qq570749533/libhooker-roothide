@@ -972,6 +972,8 @@ enum AppIconLoader {
     private static var cache: [String: UIImage] = [:]
     private static var missing = Set<String>()
     private static let queue = DispatchQueue(label: "libhooker.app-icons", qos: .userInitiated)
+    /// 只在 queue 上读写。
+    private static var placeholderData: Data?
     private typealias IconFunction = @convention(c) (AnyObject, Selector, NSString, Int32, CGFloat) -> Unmanaged<UIImage>?
 
     static func cached(_ bundle: String) -> UIImage? { cache[bundle] }
@@ -996,6 +998,13 @@ enum AppIconLoader {
         let function = unsafeBitCast(method_getImplementation(method), to: IconFunction.self)
         guard let icon = function(UIImage.self, selector, bundle as NSString, 2, scale)?.takeUnretainedValue(),
               icon.size.width > 0 else { return nil }
+        // 1.6.0：没有图标的 bundle（SpringBoard、守护进程等）系统会返回通用的网格占位图，当作没有图标，
+        // 让调用方用自己的兜底图标（扩展用扩展图标）。占位图用一个不存在的 bundle 取一次来比对。
+        if placeholderData == nil {
+            placeholderData = function(UIImage.self, selector, "org.coolstar.libhooker.no-such-app" as NSString, 2, scale)?
+                .takeUnretainedValue().pngData() ?? Data()
+        }
+        if let placeholder = placeholderData, !placeholder.isEmpty, icon.pngData() == placeholder { return nil }
         let side: CGFloat = LH.Icon.row
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = scale
