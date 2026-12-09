@@ -173,7 +173,14 @@ enum LHProcessConfiguration {
         guard let record = effectiveRecord(in: configs, bundle: bundle, path: path, allowlist: allowlist) else {
             return !allowlist
         }
-        return LHStrict.bool(record["enableTweaks"]) ?? true
+        return recordEnabled(record, allowlist: allowlist)
+    }
+
+    /// A selected record's enableTweaks (config-policy.c record_enabled): missing = true; a present
+    /// non-boolean is the default in the denylist but blocks in allowlist mode (fails closed).
+    static func recordEnabled(_ record: [String: Any]?, allowlist: Bool) -> Bool {
+        guard let value = record?["enableTweaks"] else { return true }
+        return LHStrict.bool(value) ?? !allowlist
     }
 
     /// What a record does, normalized with the engine's strict rules. A disabled record's other fields
@@ -205,10 +212,10 @@ enum LHProcessConfiguration {
         return validTweakList(record["tweakConfigs"]) == nil
     }
 
-    static func effect(of record: [String: Any]?) -> Effect {
+    static func effect(of record: [String: Any]?, allowlist: Bool = false) -> Effect {
         let record = record ?? [:]
         let unrestricted = Effect(enabled: true, custom: false, allowList: false, selected: [])
-        guard LHStrict.bool(record["enableTweaks"]) ?? true else {
+        guard recordEnabled(record, allowlist: allowlist) else {
             return Effect(enabled: false, custom: false, allowList: false, selected: [])
         }
         guard LHStrict.bool(record["customConfig"]) ?? false,
@@ -228,7 +235,7 @@ enum LHProcessConfiguration {
         let base = setting(nil, in: configs, bundle: bundle, path: path)
         let inherited = effectiveRecord(in: base, bundle: bundle, path: path, allowlist: allowlist)
             ?? (allowlist ? LHConfigMigrationDefaults.blocked : [:])
-        return effect(of: record) != effect(of: inherited)
+        return effect(of: record, allowlist: allowlist) != effect(of: inherited, allowlist: allowlist)
     }
 
     static func setting(_ record: [String: Any]?, in configs: [String: Any],
@@ -254,17 +261,100 @@ enum LHProcessConfiguration {
     }
 }
 
-extension LHUserDefaults {
+extension LHProcessConfiguration {
     /// Allowlist "remove": drop the process's own record. If an enabled path record would still let it
     /// load tweaks, store a blocking bundle record over it instead (never delete the path record, which
     /// other processes sharing the executable may rely on).
-    func removeFromAllowlist(bundle: String, path: String) {
-        let configs = dictionary(forKey: "tweakconfigs") ?? [:]
-        let base = LHProcessConfiguration.setting(nil, in: configs, bundle: bundle, path: path)
-        let stillAllowed = LHProcessConfiguration.processEnabled(in: base, bundle: bundle, path: path, allowlist: true)
-        setProcessConfiguration(stillAllowed && !bundle.isEmpty ? LHConfigMigrationDefaults.blocked : nil,
-                                bundle: bundle, path: path)
+    static func removingFromAllowlist(_ configs: [String: Any], bundle: String, path: String) -> [String: Any] {
+        let base = setting(nil, in: configs, bundle: bundle, path: path)
+        let stillAllowed = processEnabled(in: base, bundle: bundle, path: path, allowlist: true)
+        return stillAllowed && !bundle.isEmpty ? setting(LHConfigMigrationDefaults.blocked, in: configs, bundle: bundle, path: path) : base
     }
+
+    /// A following extension record. enableTweaks: false is ignored by engines that know inheritBundle
+    /// (config-policy.c never reads a follower's other fields) and makes older ones block the extension
+    /// instead of treating the record as an empty "load everything" record.
+    static func followRecord(host: String) -> [String: Any] {
+        [inheritBundleKey: host, "enableTweaks": false]
+    }
+}
+
+extension LHUserDefaults {
+    /// Edits the active tweakconfigs inside synchronize(), against the latest file under the shared lock.
+    /// Skipped when the file is no longer in `mode` (another writer or a restore switched it meanwhile),
+    /// so an edit meant for one set never lands in the other.
+    func updateActiveConfigs(in mode: LHConfigMode?, _ transform: @escaping ([String: Any]) -> [String: Any]) {
+        update { root in
+            if let mode = mode, LHConfigMode.current(in: root) != mode { return root }
+            var root = root
+            root["tweakconfigs"] = transform(root["tweakconfigs"] as? [String: Any] ?? [:])
+            return root
+        }
+    }
+
+    /// Allowlist "remove", decided against the latest file (see removingFromAllowlist).
+    func removeFromAllowlist(bundle: String, path: String) {
+        updateActiveConfigs(in: .allow) {
+            LHProcessConfiguration.removingFromAllowlist($0, bundle: bundle, path: path)
+        }
+    }
+
+    /// Stores a page edit, dropping it when it does the same as having no own record. The comparison
+    /// uses the latest file (another writer may have added or removed the record it falls back to).
+    func setNormalizedProcessConfiguration(_ record: [String: Any], bundle: String, path: String, mode: LHConfigMode) {
+        updateActiveConfigs(in: mode) { configs in
+            let keep = LHProcessConfiguration.differsFromInherited(record, bundle: bundle, path: path,
+                                                                   configs: configs, allowlist: mode == .allow)
+            return LHProcessConfiguration.setting(keep ? record : nil, in: configs, bundle: bundle, path: path)
+        }
+    }
+}
+
+/// Why the engine ignores the preference file (injector.c read_configuration): it then loads every
+/// tweak everywhere, whatever the file says. The Configurator reads such a file as empty, the same.
+struct LHPreferencesProblem: Equatable {
+    enum Kind: Equatable { case symbolicLink, notRegularFile, tooLarge }
+    let kind: Kind
+    /// A symbolic link whose target is a readable, engine-sized property-list dictionary.
+    let targetReadable: Bool
+}
+
+enum LHRawRead {
+    case missing, symbolicLink, notRegularFile, tooLarge
+    case data(Data)
+}
+
+/// The engine's read rules: O_NOFOLLOW (unless `follow`), a regular file, at most `maxBytes`.
+/// O_NONBLOCK so a FIFO planted at the path cannot hang the caller.
+func lhReadRegularFile(_ path: String, follow: Bool = false, maxBytes: Int) throws -> LHRawRead {
+    let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (follow ? 0 : O_NOFOLLOW))
+    if fd < 0 {
+        let code = errno
+        if code == ENOENT { return .missing }
+        if code == ELOOP && !follow { return .symbolicLink }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: nil)
+    }
+    defer { close(fd) }
+    var info = stat()
+    guard fstat(fd, &info) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil) }
+    guard (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return .notRegularFile }
+    guard info.st_size <= off_t(maxBytes) else { return .tooLarge }
+    let length = Int(info.st_size)
+    var data = Data(count: length)
+    let failure: Int32 = data.withUnsafeMutableBytes { buffer -> Int32 in
+        guard let base = buffer.baseAddress else { return 0 }
+        var offset = 0
+        while offset < length {
+            let count = read(fd, base + offset, length - offset)
+            if count < 0 && errno == EINTR { continue }
+            if count < 0 { return errno }
+            if count == 0 { return EIO }   // shrank while reading; the engine would skip it too
+            offset += count
+        }
+        return 0
+    }
+    if failure != 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(failure), userInfo: nil) }
+    return .data(data)
 }
 
 final class LHUserDefaults {
@@ -290,6 +380,15 @@ final class LHUserDefaults {
     private(set) var isReloading = false
     private(set) var hasLoaded = false
     private(set) var lastError: Error?
+    /// Set when the engine ignores the file (symbolic link, not a regular file, over 4 MiB). The values
+    /// then read as empty, like the engine, and ordinary saves are refused until the file is replaced.
+    private(set) var problem: LHPreferencesProblem?
+    /// The next synchronize() may replace a file the engine ignores (restore, repair, reset).
+    private var replacesIgnoredFile = false
+
+    /// Lists and bulk actions must not write before the preferences were read successfully: an
+    /// unread store looks like an empty denylist.
+    var canWrite: Bool { hasLoaded && lastError == nil && problem == nil }
 
     // Mutable state is owned by the calling/UI thread; only immutable snapshots cross queues.
     init(urlProvider: @escaping () -> URL = LHPaths.preferencesURL, fileManager: FileManager = .default,
@@ -350,18 +449,39 @@ final class LHUserDefaults {
         changes.append(.root(transform))
     }
 
-    private static func read(at url: URL) throws -> [String: Any] {
-        let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch let error as NSError {
-            // swift-corelibs Foundation (host tests on Linux) reports a missing file as POSIX ENOENT.
-            if (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError) ||
-                (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)) {
-                return [:]
+    /// Replace the whole file (restore a backup, repair or reset), also when the engine ignores the current
+    /// one. `nil` keeps the content: for an ignored symbolic link that is a regular copy of its target
+    /// (empty when the target is unusable).
+    func replaceWholeFile(with tree: [String: Any]?) {
+        replacesIgnoredFile = true
+        changes.append(.root { tree ?? $0 })
+    }
+
+    private struct Snapshot {
+        var values: [String: Any]
+        var problem: LHPreferencesProblem?
+        /// The readable target of an ignored symbolic link.
+        var target: [String: Any]?
+    }
+
+    private static func read(at url: URL) throws -> Snapshot {
+        let max = LHPaths.maxConfigurationBytes
+        switch try lhReadRegularFile(url.path, maxBytes: max) {
+        case .missing: return Snapshot(values: [:])
+        case .notRegularFile: return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .notRegularFile, targetReadable: false))
+        case .tooLarge: return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .tooLarge, targetReadable: false))
+        case .symbolicLink:
+            var target: [String: Any]?
+            if case .data(let data)? = try? lhReadRegularFile(url.path, follow: true, maxBytes: max) {
+                target = try? parse(data)
             }
-            throw error
+            return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .symbolicLink, targetReadable: target != nil),
+                            target: target)
+        case .data(let data): return Snapshot(values: try parse(data))
         }
+    }
+
+    private static func parse(_ data: Data) throws -> [String: Any] {
         // A 0-byte file is no configuration for the engine (it loads everything); read it as
         // empty so the UI matches the engine and the next save replaces it.
         if data.isEmpty { return [:] }
@@ -387,7 +507,8 @@ final class LHUserDefaults {
                 if requestedGeneration == self.generation {
                     switch result {
                     case .success(let snapshot):
-                        self.persisted = snapshot
+                        self.persisted = snapshot.values
+                        self.problem = snapshot.problem
                         self.lastError = nil
                     case .failure(let error):
                         self.lastError = error
@@ -406,7 +527,9 @@ final class LHUserDefaults {
         generation &+= 1
         hasLoaded = true
         do {
-            persisted = try Self.read(at: urlProvider())
+            let snapshot = try Self.read(at: urlProvider())
+            persisted = snapshot.values
+            problem = snapshot.problem
             lastError = nil
             return true
         } catch {
@@ -420,10 +543,12 @@ final class LHUserDefaults {
         guard !pending.isEmpty || !removed.isEmpty || !changes.isEmpty else { return lastError == nil }
         generation &+= 1
         hasLoaded = true
+        let replacing = replacesIgnoredFile
         defer {
             pending.removeAll()
             removed.removeAll()
             changes.removeAll()
+            replacesIgnoredFile = false
         }
         do {
             let url = urlProvider() // Resolve the current bootstrap through the API on each save.
@@ -431,8 +556,18 @@ final class LHUserDefaults {
             // so two writers cannot each apply their edit to the same old copy.
             let lock = try LHPreferencesLock(for: url, fileManager: fileManager)
             defer { lock.unlock() }
-            var latest = try Self.read(at: url)
-            persisted = latest
+            let snapshot = try Self.read(at: url)
+            persisted = snapshot.values
+            problem = snapshot.problem
+            var latest = snapshot.values
+            if snapshot.problem != nil {
+                // Editing what the engine ignores would silently do nothing; only a whole replacement may.
+                guard replacing else {
+                    throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [NSLocalizedDescriptionKey:
+                        "libhooker ignores the preference file (a symbolic link, not a regular file, or over 4 MB) and loads every tweak. Fix it from the Home page first."])
+                }
+                latest = snapshot.target ?? [:]
+            }
             for key in removed { latest.removeValue(forKey: key) }
             latest.merge(pending) { _, new in new }
             for change in changes {
@@ -451,6 +586,7 @@ final class LHUserDefaults {
             }
             try atomicWrite(data, to: url)
             persisted = latest
+            problem = nil
             lastError = nil
             return true
         } catch {

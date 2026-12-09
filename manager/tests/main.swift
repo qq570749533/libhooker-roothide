@@ -107,7 +107,7 @@ do {
         try expect(result["tweaksEnabled"] as? Bool == false, "global gate saved")
         try expect(result["webProcessTweaks"] == nil, "registration must never be persisted incidentally")
         try expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o644, "engine-readable mode 0644")
-        try expect(try fm.contentsOfDirectory(atPath: directory.path) == ["prefs.plist"], "no temporary file left")
+        try expect(try fm.contentsOfDirectory(atPath: directory.path).filter { !$0.hasSuffix(".lock") } == ["prefs.plist"], "no temporary file left")
         let reopened = LHUserDefaults(url: url)
         try expect(!reopened.bool(forKey: "tweaksEnabled"), "round-trip false")
     }
@@ -168,7 +168,7 @@ do {
         try expect(!store.synchronize() && store.lastError != nil, "chmod failure surfaced")
         try expect(store.bool(forKey: "tweaksEnabled"), "UI can read the old value after failure")
         try expect(try Data(contentsOf: url) == before, "failure before rename preserves old bytes")
-        try expect(try fm.contentsOfDirectory(atPath: directory.path) == ["prefs.plist"], "failed temporary file removed")
+        try expect(try fm.contentsOfDirectory(atPath: directory.path).filter { !$0.hasSuffix(".lock") } == ["prefs.plist"], "failed temporary file removed")
         store.set(false, forKey: "tweaksEnabled")
         try expect(store.synchronize() && store.lastError == nil, "retry succeeds and clears error")
     }
@@ -578,6 +578,159 @@ do {
             "com.example.other.widget": ["inheritBundle": "com.example.other"],
             "com.example.off": ["enableTweaks": false]]]
         try expect(LHConfigMigration.allowedCount(configs) == 2, "followers of unlisted hosts and disabled records are not counted")
+    }
+
+
+    try test("engine-ignored-files-read-as-empty-and-need-a-replacement") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        let real = directory.appendingPathComponent("real.plist")
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false]]], to: real)
+        try fm.createSymbolicLink(at: url, withDestinationURL: real)
+        let store = LHUserDefaults(url: url)
+        try expect(store.lastError == nil && store.mode == .deny, "a symlinked file reads as no configuration, like the engine")
+        try expect(store.problem == LHPreferencesProblem(kind: .symbolicLink, targetReadable: true), "problem reported")
+        try expect(!store.canWrite, "no ordinary writes")
+        store.set(false, forKey: "tweaksEnabled")
+        try expect(!store.synchronize(), "ordinary edit refused")
+        try expect(try fm.destinationOfSymbolicLink(atPath: url.path) == real.path, "link untouched")
+        let backup = try LHConfigMigration.backup(url)
+        try expect(backup != nil && (try readPlist(backup!))["configurationMode"] as? Int == 1, "symlink backed up as a copy of its target")
+        store.replaceWholeFile(with: nil)
+        try expect(store.synchronize() && store.problem == nil, "replaced with a regular copy")
+        try expect((try? fm.destinationOfSymbolicLink(atPath: url.path)) == nil, "now a regular file")
+        try expect(LHConfigMode.current(in: try readPlist(url)) == .allow && store.mode == .allow, "content kept")
+
+        let big = directory.appendingPathComponent("big.plist")
+        try Data(count: LHPaths.maxConfigurationBytes + 1).write(to: big)
+        let oversized = LHUserDefaults(url: big)
+        try expect(oversized.lastError == nil && oversized.problem?.kind == .tooLarge, "oversized file is ignored, like the engine")
+        oversized.replaceWholeFile(with: [:])
+        try expect(oversized.synchronize() && (try readPlist(big)).isEmpty, "reset replaces it")
+    }
+
+    try test("backups-are-unique-within-a-second-and-restore-keeps-the-chosen-one") { directory in
+        let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
+        let second = Date(timeIntervalSince1970: 1_700_000_000)
+        for index in 0..<3 {
+            try writePlist(["generation": index], to: url)
+            try LHConfigMigration.backup(url, now: second)
+        }
+        var backups = LHConfigMigration.backups(of: url)
+        try expect(backups.count == 3, "same-second backups do not overwrite each other")
+        try expect(try LHConfigMigration.readBackup(backups[0])["generation"] as? Int == 2, "newest first within a second")
+        try expect(LHConfigMigration.backupStamp(backups[0]) == ("20231114-221320", 2), "stamp and sequence")
+        // Restore the oldest: back up first without pruning, restore, then prune around the chosen one.
+        let chosen = backups[2]
+        let tree = try LHConfigMigration.readBackup(chosen)
+        try LHConfigMigration.backup(url, now: second.addingTimeInterval(60), prune: false)
+        let store = LHUserDefaults(url: url)
+        store.replaceWholeFile(with: tree)
+        try expect(store.synchronize() && (try readPlist(url))["generation"] as? Int == 0, "restored")
+        LHConfigMigration.pruneBackups(of: url, protecting: chosen)
+        backups = LHConfigMigration.backups(of: url)
+        try expect(backups.count == 3 && backups.contains(chosen), "pruned to three, the chosen backup kept")
+        try expect(try LHConfigMigration.readBackup(backups[0])["generation"] as? Int == 2, "the pre-restore backup is newest")
+    }
+
+    try test("reset-uses-the-latest-mode-and-keeps-recommended") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        try writePlist(["configurationMode": 0, "tweakconfigs": ["bundles": ["a.app": ["enableTweaks": false]]]], to: url)
+        let store = LHUserDefaults(url: url)
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["a.app": ["enableTweaks": true]]], LHConfigMode.stashKey: ["x": 1]], to: url)
+        store.update(LHConfigMigration.resettingActive())
+        try expect(store.synchronize(), "reset")
+        let root = try readPlist(url)
+        let configs = root["tweakconfigs"] as! [String: Any]
+        try expect(LHConfigMigration.allowDefaultIntact(configs), "the other app switched to allowlist: blocked default kept")
+        for key in LHConfigMigration.recommended {
+            try expect(LHProcessConfiguration.processEnabled(in: configs, bundle: key.bundle, path: key.path, allowlist: true),
+                       "\(key.bundle) stays allowed")
+        }
+        try expect((configs["bundles"] as? [String: Any])?["a.app"] == nil && root[LHConfigMode.stashKey] != nil, "records reset, stash kept")
+        try writePlist(["configurationMode": 0, "tweakconfigs": ["bundles": ["a.app": ["enableTweaks": false]]]], to: url)
+        store.update(LHConfigMigration.resettingActive())
+        try expect(store.synchronize() && (try readPlist(url))["tweakconfigs"] == nil, "denylist reset")
+    }
+
+    try test("bulk-edits-use-the-latest-file-and-engine-rules") { directory in
+        typealias P = LHProcessConfiguration
+        let url = directory.appendingPathComponent("prefs.plist")
+        let keys = ["a.app", "b.app", "com.apple.springboard", "com.apple.Preferences", "w.app.widget"]
+            .map { LHProcessKey(bundle: $0, path: "") }
+        try writePlist(["tweakconfigs": ["default": ["enableTweaks": false]]], to: url)
+        let store = LHUserDefaults(url: url)
+        // Written by the other app after this store read the file.
+        try writePlist(["tweakconfigs": ["default": ["enableTweaks": false], "bundles": [
+            "a.app": ["enableTweaks": true, "customConfig": true, "allowDeny": 0, "tweakConfigs": ["A.dylib": true]],
+            "w.app.widget": P.followRecord(host: "w.app")]]], to: url)
+        store.updateActiveConfigs(in: .deny, LHConfigMigration.bulk(.enable, keys, mode: .deny))
+        try expect(store.synchronize(), "enable all")
+        var configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        var bundles = configs["bundles"] as! [String: Any]
+        try expect(LHStrict.bool((bundles["a.app"] as? [String: Any])?["customConfig"]) == true, "already enabled record untouched")
+        try expect(P.processEnabled(in: configs, bundle: "b.app", path: "", allowlist: false), "default off: an explicit record enables")
+        try expect(P.inheritedHost(of: bundles["w.app.widget"] as? [String: Any], bundle: "w.app.widget") == "w.app", "followers left alone")
+        store.updateActiveConfigs(in: .deny, LHConfigMigration.bulk(.disable, keys, mode: .deny))
+        try expect(store.synchronize(), "disable all")
+        configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        bundles = configs["bundles"] as? [String: Any] ?? [:]
+        try expect(bundles["b.app"] == nil, "disabling to what default already does stores no record")
+        try expect(!P.processEnabled(in: configs, bundle: "a.app", path: "", allowlist: false), "a.app disabled")
+        try expect(P.processEnabled(in: configs, bundle: "com.apple.springboard", path: "", allowlist: false) &&
+                   P.processEnabled(in: configs, bundle: "com.apple.Preferences", path: "", allowlist: false), "protected stay enabled")
+
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false], "bundles": [
+            "com.apple.springboard": ["enableTweaks": true], "a.app": ["enableTweaks": true]]]], to: url)
+        let allow = LHUserDefaults(url: url)
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false], "bundles": [
+            "com.apple.springboard": ["enableTweaks": true], "c.app": ["enableTweaks": true]]]], to: url)
+        allow.updateActiveConfigs(in: .allow, LHConfigMigration.bulk(.remove, keys + [LHProcessKey(bundle: "c.app", path: "")], mode: .allow))
+        try expect(allow.synchronize(), "remove all")
+        configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        bundles = configs["bundles"] as? [String: Any] ?? [:]
+        try expect(bundles["c.app"] == nil && bundles["com.apple.springboard"] != nil, "latest entries removed, SpringBoard protected")
+        allow.updateActiveConfigs(in: .deny, LHConfigMigration.bulk(.enable, keys, mode: .deny))
+        let before = try Data(contentsOf: url)
+        try expect(allow.synchronize(), "a denylist edit against an allowlist file")
+        try expect(try plistEqual(try readPlist(url), try PropertyListSerialization.propertyList(from: before, options: [], format: nil)),
+                   "edits for the other mode are skipped")
+    }
+
+    try test("page-edits-and-removal-decide-against-the-latest-file") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        let exe = "/Applications/Example.app/Example"
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["com.example.app": ["enableTweaks": true]]]], to: url)
+        let store = LHUserDefaults(url: url)
+        // The other app added an enabled path record after this store read the file.
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["com.example.app": ["enableTweaks": true]], "paths": [exe: ["enableTweaks": true]]]], to: url)
+        store.removeFromAllowlist(bundle: "com.example.app", path: exe)
+        try expect(store.synchronize(), "removed")
+        let configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        try expect(!LHProcessConfiguration.processEnabled(in: configs, bundle: "com.example.app", path: exe, allowlist: true),
+                   "the new path record is covered, so it really stops loading")
+        store.setNormalizedProcessConfiguration(["enableTweaks": true], bundle: "other.app", path: "", mode: .deny)
+        try expect(store.synchronize() && ((try readPlist(url))["tweakconfigs"] as! [String: Any])["bundles"].map { ($0 as! [String: Any])["other.app"] == nil } == true,
+                   "a page edit for the other mode is skipped")
+    }
+
+    try test("allowlist-fails-closed-on-wrongly-typed-enable") { _ in
+        typealias P = LHProcessConfiguration
+        let configs: [String: Any] = ["default": ["enableTweaks": false], "bundles": [
+            "int.app": ["enableTweaks": 1], "string.app": ["enableTweaks": "true"], "empty.app": [String: Any](),
+            "int.app.widget": P.followRecord(host: "int.app")]]
+        try expect(!P.processEnabled(in: configs, bundle: "int.app", path: "", allowlist: true), "integer blocks in allowlist")
+        try expect(!P.processEnabled(in: configs, bundle: "string.app", path: "", allowlist: true), "string blocks in allowlist")
+        try expect(!P.processEnabled(in: configs, bundle: "int.app.widget", path: "", allowlist: true), "and its followers")
+        try expect(P.processEnabled(in: configs, bundle: "empty.app", path: "", allowlist: true), "missing key stays allowed")
+        try expect(P.processEnabled(in: configs, bundle: "int.app", path: "", allowlist: false), "denylist keeps the field default")
+        let converted = LHConfigMigration.allow(fromDeny: configs, seeds: [])
+        try expect(P.processEnabled(in: converted, bundle: "int.app", path: "", allowlist: true), "conversion keeps it loading")
+        try expect(P.processEnabled(in: configs, bundle: "x.widget", path: "", allowlist: false) == false, "unlisted follows default")
+        let follow: [String: Any] = ["bundles": ["h.app": ["enableTweaks": true], "h.app.widget": P.followRecord(host: "h.app")]]
+        try expect(P.processEnabled(in: follow, bundle: "h.app.widget", path: "", allowlist: false), "enableTweaks in a follow record is ignored")
     }
 
     print("\(passed) Foundation preference/path contract tests passed")

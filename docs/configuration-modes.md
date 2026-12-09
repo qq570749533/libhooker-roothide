@@ -27,6 +27,8 @@ org.coolstar.libhooker.plist
 3. 黑名单模式：`tweakconfigs.default`；白名单模式：**没有记录 = 不注入**（即使 default 被改成允许）。
 4. 内建默认值（`enableTweaks` 默认 true）。
 
+选中记录的 `enableTweaks`：缺失 = true；存在但不是布尔值（整数、字符串等）时，黑名单模式按缺失处理（true，与旧版一致），**白名单模式视为不注入**（宁可少注入，不让一个写错类型的值把进程加进白名单）。
+
 `tweaksEnabled = false` 和 `webProcessTweaks = false`（对 WebContent）在两种模式下都优先。
 
 ### App 扩展
@@ -34,8 +36,12 @@ org.coolstar.libhooker.plist
 扩展进程（`PlugIns/*.appex`、iOS 16 的 `Extensions/*.appex`）的 main bundle 就是 appex 本身，所以用 appex 自己的 `CFBundleIdentifier` 匹配 `bundles`。没有记录的扩展走 default（黑名单）或不注入（白名单），**不会自动继承宿主**。「跟随宿主」写成：
 
 ```
-bundles["com.foo.app.widget"] = { inheritBundle: "com.foo.app" }
+bundles["com.foo.app.widget"] = { inheritBundle: "com.foo.app", enableTweaks: false }
 ```
+
+`enableTweaks: false` 是写给不认识 `inheritBundle` 的旧注入端看的：它们会把跟随记录当普通记录，没有这个字段就等于「全部加载」，有了就是屏蔽。新注入端选中跟随记录后只读宿主记录，跟随记录自己的字段（包括这个）一律忽略。读取方不要依赖它存在（旧 Configurator 写的跟随记录没有它）。
+
+关闭「跟随宿主」时，Configurator 把扩展此刻实际生效的配置（按上面的规则解析，宿主自己也在跟随时就是 default / 白名单下不注入）另存为扩展自己的记录，效果与继承相同时不留记录。
 
 不要用路径做扩展的键：容器路径里带 UUID，App 更新或重装后会变。
 
@@ -45,9 +51,11 @@ bundles["com.foo.app.widget"] = { inheritBundle: "com.foo.app" }
 - 允许一个进程：写 `{enableTweaks: true}`（或带自选插件列表的完整记录）。移出：删除该记录；如果还有启用的路径记录会让它继续注入，就改写一条 `{enableTweaks: false}` 的 bundle 记录盖住（不删路径记录）。除此之外白名单里不保留 `enableTweaks = false` 的记录（和没有记录等价）。WebContent 在白名单下也要单独允许 `bundles["com.apple.WebKit.WebContent"]`。
 - 单个进程的修改永远只写 `tweakconfigs`（当前生效的那套），不碰 `stashedTweakconfigs`。
 - 切换模式：`stashedTweakconfigs` ↔ `tweakconfigs` 互换并写 `configurationMode`，三项在同一次写入中完成。黑名单 → 白名单的「从当前配置生成」：有记录且会注入的进程（含跟随记录）原样复制，关闭的记录丢弃，`default` 设为屏蔽。反方向不做转换，直接恢复保存的黑名单。
-- 会覆盖已保存的另一套时，Configurator 先把整个文件复制成 `org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss`（保留最近 3 份），「更多 › 恢复备份」可还原。
+- 会覆盖已保存的另一套时、重置、恢复备份、修复配置文件之前，Configurator 先把整个文件复制成 `org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss`（UTC；同一秒内再备份依次加 `-01`…`-99`，不会互相覆盖；保留最近 3 份），「更多 › 恢复备份」可还原。恢复时先备份当前文件、恢复、最后才清理旧备份，刚选中的那份一定保留。
+- 重置：按文件里最新的模式（在锁内判断）。黑名单删掉全部记录；白名单重建为只允许 SpringBoard、设置、WebContent（屏蔽的 default 照旧）。另一套不动。
+- 所有写入（单个进程、移出白名单、批量、重置、切换）都在 `<plist>.lock` 锁内对重新读到的最新文件计算，模式已被别处切换时，针对旧模式的修改直接跳过。批量操作逐个按注入端规则判断、像单个修改一样归一化，且不会移出/关闭 SpringBoard、设置、WebContent。
 
 ## 不在这一层解决的事
 
 - 白名单只决定 libhooker 往哪些进程加载插件；systemhook、TweakLoader 仍会进入每个进程，所以它不能防越狱检测，那要靠 RootHide 黑名单。不要把未允许的 App 自动同步进 RootHide 黑名单（iOS 15 arm64e 开启 dyld 修复时被拉黑的扩展会走 REJECT 路由，拉不起来）。
-- 配置文件损坏、超限或被换成符号链接时注入端按没有配置处理（全部加载），白名单兜不住这种情况；目前只做写入前的大小检查。
+- 配置文件损坏、超限或被换成符号链接时注入端按没有配置处理（全部加载），白名单兜不住这种情况。Configurator 用与注入端相同的读取规则（`O_NOFOLLOW`、必须是普通文件、不超过 4 MiB）：符号链接、非普通文件或超限时按空配置显示（与注入端实际行为一致），拒绝普通修改，首页提示并提供「修复配置文件」（先备份，再换成普通文件：符号链接目标可读时复制其内容，否则重置为空）。

@@ -15,6 +15,11 @@
 //
 
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// A process to seed into an allowlist (an app by bundle id, or a daemon by executable path).
 struct LHProcessKey: Hashable {
@@ -31,8 +36,20 @@ enum LHSwitchSeed {
     case convert([LHProcessKey])
 }
 
+/// Bulk list actions (the "Batch" menu), decided per process against the latest file.
+enum LHBulkEdit { case allow, remove, enable, disable }
+
 enum LHConfigMigration {
     static let blockedDefault: [String: Any] = LHConfigMigrationDefaults.blocked
+
+    /// SpringBoard, Settings (PreferenceLoader pages) and WebContent: recommended when an allowlist is
+    /// created or reset, and never removed or disabled by bulk actions.
+    static let recommended: [LHProcessKey] = [
+        LHProcessKey(bundle: "com.apple.springboard", path: "/System/Library/CoreServices/SpringBoard.app/SpringBoard"),
+        LHProcessKey(bundle: "com.apple.Preferences", path: ""),
+        LHProcessKey(bundle: "com.apple.WebKit.WebContent", path: "")
+    ]
+    static let protectedBundles = Set(recommended.map { $0.bundle })
 
     static func freshAllow(seeds: [LHProcessKey]) -> [String: Any] {
         var configs: [String: Any] = ["default": blockedDefault]
@@ -53,7 +70,12 @@ enum LHConfigMigration {
                 guard let record = value as? [String: Any] else { continue }
                 let follows = key == "bundles" &&
                     LHProcessConfiguration.inheritedHost(of: record, bundle: identifier) != nil
-                if follows || (LHStrict.bool(record["enableTweaks"]) ?? true) { destination[identifier] = record }
+                if follows { destination[identifier] = record; continue }
+                guard LHProcessConfiguration.recordEnabled(record, allowlist: false) else { continue }
+                // A wrongly typed enableTweaks loads in the denylist but blocks in the allowlist: keep it loading.
+                var copy = record
+                if LHStrict.bool(record["enableTweaks"]) == nil && record["enableTweaks"] != nil { copy["enableTweaks"] = true }
+                destination[identifier] = copy
             }
             if !destination.isEmpty { configs[key] = destination }
         }
@@ -102,6 +124,63 @@ enum LHConfigMigration {
         }
     }
 
+    /// "Reset Configuration" for the mode found in the latest file: a denylist loses every record; an
+    /// allowlist is rebuilt with only the recommended processes allowed (never an allowlist that blocks
+    /// SpringBoard and Settings). The other mode's stashed set is untouched.
+    static func resettingActive() -> ([String: Any]) -> [String: Any] {
+        return { root in
+            var root = root
+            if LHConfigMode.current(in: root) == .allow {
+                root["tweakconfigs"] = freshAllow(seeds: recommended)
+            } else {
+                root.removeValue(forKey: "tweakconfigs")
+            }
+            return root
+        }
+    }
+
+    /// One bulk action over `targets`, applied to the latest active tweakconfigs (queue it with
+    /// LHUserDefaults.updateActiveConfigs(in: mode)). Each process is re-checked with the engine's rule,
+    /// written like a single edit (normalized: no record when it equals what it would inherit) and,
+    /// with `protecting`, the recommended processes are never removed or disabled. Followers are
+    /// governed by their host and left alone in the denylist.
+    static func bulk(_ edit: LHBulkEdit, _ targets: [LHProcessKey], mode: LHConfigMode,
+                     protecting: Bool = true) -> ([String: Any]) -> [String: Any] {
+        return { configs in
+            let P = LHProcessConfiguration.self
+            let allowlist = mode == .allow
+            var configs = configs
+            for key in targets where !key.bundle.isEmpty || !key.path.isEmpty {
+                if protecting && (edit == .remove || edit == .disable) && protectedBundles.contains(key.bundle) { continue }
+                let own: [String: Any]?
+                if !key.bundle.isEmpty { own = P.ownRecord(in: configs, bundle: key.bundle) }
+                else { own = (configs["paths"] as? [String: Any])?[LHPaths.logical(key.path)] as? [String: Any] }
+                let follows = !key.bundle.isEmpty && P.inheritedHost(of: own, bundle: key.bundle) != nil
+                let enabled = P.processEnabled(in: configs, bundle: key.bundle, path: key.path, allowlist: allowlist)
+                var record = follows ? [:] : own ?? [:]
+                switch edit {
+                case .allow:
+                    guard allowlist, !enabled else { continue }
+                    record["enableTweaks"] = true
+                case .remove:
+                    guard allowlist, enabled else { continue }
+                    configs = P.removingFromAllowlist(configs, bundle: key.bundle, path: key.path)
+                    continue
+                case .enable:
+                    guard !allowlist, !follows, !enabled else { continue }
+                    record["enableTweaks"] = true
+                case .disable:
+                    guard !allowlist, !follows, enabled else { continue }
+                    record["enableTweaks"] = false
+                }
+                record.removeValue(forKey: P.inheritBundleKey)
+                let keep = P.differsFromInherited(record, bundle: key.bundle, path: key.path, configs: configs, allowlist: allowlist)
+                configs = P.setting(keep ? record : nil, in: configs, bundle: key.bundle, path: key.path)
+            }
+            return configs
+        }
+    }
+
     /// Restores {enableTweaks: false} as the allowlist default (the "Repair" action).
     static func repairingAllowDefault() -> ([String: Any]) -> [String: Any] {
         return { root in
@@ -112,34 +191,83 @@ enum LHConfigMigration {
         }
     }
 
-    // MARK: Backups (org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss, newest three kept)
+    // MARK: Backups (org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss[-NN], newest three kept)
 
     static let backupLimit = 3
     private static let backupInfix = ".bak-"
+
+    /// The stamp after ".bak-": "yyyyMMdd-HHmmss" (UTC), plus "-01"…"-99" for further backups in the same
+    /// second. Fixed widths keep name order equal to creation order.
+    private static func isBackupStamp(_ stamp: Substring) -> Bool {
+        if stamp.count == 15 { return true }
+        return stamp.count == 18 && stamp.dropFirst(15).first == "-" &&
+            stamp.suffix(2).allSatisfy { ("0"..."9").contains($0) }
+    }
 
     static func backups(of url: URL, fileManager: FileManager = .default) -> [URL] {
         let directory = url.deletingLastPathComponent()
         let prefix = url.lastPathComponent + backupInfix
         let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
-        return names.filter { $0.hasPrefix(prefix) && $0.count == prefix.count + 15 }
+        return names.filter { $0.hasPrefix(prefix) && isBackupStamp($0.dropFirst(prefix.count)) }
             .sorted(by: >)
             .map { directory.appendingPathComponent($0) }
     }
 
-    /// Copies the current file (if any) next to itself and prunes older backups. Returns the new backup.
+    /// The backup's time ("yyyyMMdd-HHmmss", UTC) and its same-second sequence number (0 for the first).
+    static func backupStamp(_ backup: URL) -> (time: String, sequence: Int) {
+        let name = backup.lastPathComponent
+        guard let range = name.range(of: backupInfix, options: .backwards) else { return (name, 0) }
+        let stamp = name[range.upperBound...]
+        return (String(stamp.prefix(15)), stamp.count == 18 ? Int(stamp.suffix(2)) ?? 0 : 0)
+    }
+
+    /// Copies the current file (if any) next to itself under a name no other backup uses, then (with
+    /// `prune`) keeps the newest three. A symbolic link is backed up as a copy of its target when that can
+    /// be read (else the link itself). Returns the new backup.
     @discardableResult
-    static func backup(_ url: URL, now: Date = Date(), fileManager: FileManager = .default) throws -> URL? {
-        guard fileManager.fileExists(atPath: url.path) else { return nil }
+    static func backup(_ url: URL, now: Date = Date(), fileManager: FileManager = .default, prune: Bool = true) throws -> URL? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        let kind = info.st_mode & mode_t(S_IFMT)
+        guard kind == mode_t(S_IFREG) || kind == mode_t(S_IFLNK) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")   // sortable and pruned by name across time-zone changes
         formatter.dateFormat = "yyyyMMdd-HHmmss"
-        let target = url.deletingLastPathComponent()
-            .appendingPathComponent(url.lastPathComponent + backupInfix + formatter.string(from: now))
-        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
-        try fileManager.copyItem(at: url, to: target)
-        for old in backups(of: url, fileManager: fileManager).dropFirst(backupLimit) { try? fileManager.removeItem(at: old) }
-        return target
+        let base = url.lastPathComponent + backupInfix + formatter.string(from: now)
+        let linkTarget = kind == mode_t(S_IFLNK) ? try? Data(contentsOf: url) : nil
+        for sequence in 0..<100 {
+            let name = sequence == 0 ? base : base + "-" + (sequence < 10 ? "0" : "") + String(sequence)
+            let target = url.deletingLastPathComponent().appendingPathComponent(name)
+            var existing = stat()
+            if lstat(target.path, &existing) == 0 { continue }   // never overwrite an earlier backup
+            do {
+                if let data = linkTarget { try data.write(to: target, options: .withoutOverwriting) }
+                else { try fileManager.copyItem(at: url, to: target) }
+            } catch {
+                if lstat(target.path, &existing) == 0 { continue }   // lost a race for this name
+                throw error
+            }
+            if prune { pruneBackups(of: url, protecting: nil, fileManager: fileManager) }
+            return target
+        }
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(EEXIST), userInfo: nil)
+    }
+
+    /// Keeps the newest `backupLimit` backups; `protecting` (the one being restored) is always kept
+    /// and counts towards the limit.
+    static func pruneBackups(of url: URL, protecting: URL?, fileManager: FileManager = .default) {
+        let all = backups(of: url, fileManager: fileManager)
+        var keep: [URL] = []
+        if let protected = protecting?.standardizedFileURL, all.contains(where: { $0.standardizedFileURL == protected }) {
+            keep.append(protected)
+        }
+        for backup in all where keep.count < backupLimit && !keep.contains(where: { $0.standardizedFileURL == backup.standardizedFileURL }) {
+            keep.append(backup)
+        }
+        for backup in all where !keep.contains(where: { $0.standardizedFileURL == backup.standardizedFileURL }) {
+            try? fileManager.removeItem(at: backup)
+        }
     }
 
     /// The whole backed-up tree, validated as a dictionary; apply it with LHUserDefaults.update { _ in tree }.
