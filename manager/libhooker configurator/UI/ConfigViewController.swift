@@ -397,6 +397,29 @@ class ConfigViewController: UITableViewController {
         if isViewLoaded { updateHeader() }
     }
 
+    private static func differsFromInherited(_ record: [String: Any], service: LaunchService,
+                                             configs: [String: Any]) -> Bool {
+        if service.bundle.isEmpty && service.path.isEmpty { return true }   // 默认规则本身
+        var base = configs
+        if !service.bundle.isEmpty {
+            var bundles = configs["bundles"] as? [String: Any] ?? [:]
+            bundles[service.bundle] = nil
+            base["bundles"] = bundles
+        } else {
+            var paths = configs["paths"] as? [String: Any] ?? [:]
+            paths[LHPaths.logical(service.path)] = nil
+            base["paths"] = paths
+        }
+        let inherited = LHProcessConfiguration.record(in: base, bundle: service.bundle, path: service.path) ?? [:]
+        func effective(_ r: [String: Any]) -> (Bool, Bool, Int, Set<String>) {
+            let on = Set((r["tweakConfigs"] as? [String: Bool] ?? [:]).filter { $0.value }.keys)
+            return (r["enableTweaks"] as? Bool ?? true, r["customConfig"] as? Bool ?? false,
+                    (r["allowDeny"] as? Int) == 0 ? 0 : 1, on)
+        }
+        let a = effective(record), b = effective(inherited)
+        return !(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3)
+    }
+
     private func save() {
         guard isInteractive, let service = launchService else { return }
         var record = currentRecord
@@ -405,7 +428,10 @@ class ConfigViewController: UITableViewController {
         record["allowDeny"] = allowDeny // 0 = Allow selected only; 1 = Deny selected.
         record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
         let defaults = LHUserDefaults.standard
-        defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
+        // 1.5.9.5：与继承的规则效果完全相同时不留独立记录（回到「继承默认」，不算已自定义）。
+        let keep = Self.differsFromInherited(record, service: service,
+                                             configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:])
+        defaults.setProcessConfiguration(keep ? record : nil, bundle: service.bundle, path: service.path)
         let saved = defaults.synchronize()
         if !saved { showPreferenceError() }
         applySnapshot() // No directory re-scan or second disk read after saving/resetting.
