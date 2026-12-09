@@ -205,3 +205,4 @@
 "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then." = "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then.";
 "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair.";
 "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed.";
+"The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it." = "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it.";

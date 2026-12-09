@@ -34,6 +34,8 @@ class ConfigViewController: UITableViewController {
     /// 1.6.0 白名单：页面展示时生效的模式。模式在别处被切换后，这一页显示的已不是当前那套配置。
     private var mode: LHConfigMode = .deny
     private var shownMode: LHConfigMode?
+    /// 1.6.0：customConfig 打开但 tweakConfigs 格式有误，注入端会忽略这份列表（等同不限制）。
+    private var ignoredTweakList = false
     private var allowlist: Bool { mode == .allow }
     private var isDefaultPage: Bool { launchService.map { $0.bundle.isEmpty && $0.path.isEmpty } ?? false }
     /// 白名单模式下默认配置固定为「不注入」，页面只读。
@@ -409,6 +411,9 @@ class ConfigViewController: UITableViewController {
         if tweaksList.isEmpty {
             return (String(localizationKey: "No tweak dylibs were found. An empty Allow list permits no tweaks."), false)
         }
+        if ignoredTweakList && !followHost {
+            return (String(localizationKey: "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it."), true)
+        }
         if allowsNothing { return (String(localizationKey: "Allow mode with no tweaks selected: this process will load no tweaks."), true) }
         return nil
     }
@@ -541,6 +546,7 @@ class ConfigViewController: UITableViewController {
             }
             currentRecord = followHost ? [:] : shown
         } else { currentRecord = [:]; followHost = false }
+        ignoredTweakList = LHProcessConfiguration.hasIgnoredTweakList(shown)
         // 1.6.0：与注入端同样严格的类型判断（<false/> 不是 allowDeny 0，整数 0/1 不是布尔）。
         enableTweaks = LHStrict.bool(shown["enableTweaks"]) ?? true
         customConfig = LHStrict.bool(shown["customConfig"]) ?? false
@@ -562,6 +568,7 @@ class ConfigViewController: UITableViewController {
         guard isInteractive, let service = launchService else { return }
         guard !defaultLocked else { return }   // 白名单模式下默认配置固定为不注入
         let defaults = LHUserDefaults.standard
+        ignoredTweakList = false   // 下面按当前开关重写 tweakConfigs
         if followHost && service.isAppExtension {
             // 1.6.0：跟随记录只有这一个字段；注入端忽略跟随记录的其他字段。
             defaults.setProcessConfiguration([LHProcessConfiguration.inheritBundleKey: service.hostBundle],
