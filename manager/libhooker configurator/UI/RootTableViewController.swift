@@ -863,6 +863,20 @@ extension UIColor {
 /// 1.5.6 首页头图：图标同色渐变卡片 + libhooker 图标 + 版本 + 注入状态 + 越狱/系统信息。
 final class StatusHeroCell: UITableViewCell {
     private let card = GradientView()
+    private var cardTop = NSLayoutConstraint()
+
+    /// 1.5.9.1：大字体下右上角「作者」按钮与头图卡片贴得太紧，卡片顶部按字号留出间距；默认字号不变。
+    static func topGap(for traits: UITraitCollection) -> CGFloat {
+        let category = traits.preferredContentSizeCategory
+        if category.isAccessibilityCategory { return LH.Space.l }
+        return category > .large ? LH.Space.m : 0
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
+        cardTop.constant = StatusHeroCell.topGap(for: traitCollection)
+    }
     private let glow = UIView()
     private let logoView = UIImageView()
     private let titleLabel = UILabel()
@@ -943,10 +957,11 @@ final class StatusHeroCell: UITableViewCell {
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(stack)
         contentView.addSubview(card)
+        cardTop = card.topAnchor.constraint(equalTo: contentView.topAnchor, constant: StatusHeroCell.topGap(for: traitCollection))
         NSLayoutConstraint.activate([
             card.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
             card.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
-            card.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardTop,
             card.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
             glow.widthAnchor.constraint(equalToConstant: 220),
             glow.heightAnchor.constraint(equalToConstant: 220),
@@ -1094,7 +1109,7 @@ class GradientView: UIView {
 
 final class ToggleTile: UIView, UIGestureRecognizerDelegate {
     private let key: String
-    private let toggle = UISwitch()
+    private let toggle = LHSwitch()
     private let spokenTitle: String
     var onError: (() -> Void)?
 

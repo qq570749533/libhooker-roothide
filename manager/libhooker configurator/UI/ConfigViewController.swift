@@ -482,7 +482,7 @@ class ConfigViewController: UITableViewController {
     }
 }
 
-extension UISwitch {
+extension LHSwitch {
     /// 1.5.8：值相同不动；用户正在拖动时不覆盖；否则（在窗口内时）用系统滑动动画切换。
     func lhSetOn(_ value: Bool, animated: Bool) {
         guard isOn != value, !isTracking else { return }

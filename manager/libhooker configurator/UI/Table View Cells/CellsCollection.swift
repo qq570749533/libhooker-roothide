@@ -8,10 +8,213 @@
 //  After all, why shouldn't I just copy this out of Sileo
 import UIKit
 
+/// 1.5.9.1：自绘开关，外观与交互对齐系统 UISwitch（51×31，绿色轨道，白色滑块）。
+/// 系统 UISwitch 在「开/关标签」+「粗体文本」同时打开时，会经 CoreUI 用 CIContext 渲染 I/O 标签图片，
+/// 本 App 进程里拿不到 GPU 上下文，CIContext 初始化时空指针闪退（-[UISwitch initWithFrame:] 里就会崩）。
+/// 这里的 I/O 标签用 CAShapeLayer 画，不经过图片样式化，因此不会走到那条路径。
+final class LHSwitch: UIControl {
+    private static let size = CGSize(width: 51, height: 31)
+    private static let inset: CGFloat = 2
+    private static let thumbSide: CGFloat = 27
+    private static let thumbStretch: CGFloat = 7
+
+    private(set) var isOn = false
+    var onTintColor: UIColor? { didSet { applyColours() } }
+
+    private let track = UIView()
+    private let fill = UIView()
+    private let thumb = UIView()
+    private let onLabel = CAShapeLayer()
+    private let offLabel = CAShapeLayer()
+    private var touchStartedOn = false
+    private var dragged = false
+    private var dragValue = false
+    private var labelsObserver: NSObjectProtocol?
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override init(frame: CGRect) {
+        super.init(frame: CGRect(origin: frame.origin, size: LHSwitch.size))
+        track.isUserInteractionEnabled = false
+        track.layer.cornerRadius = LHSwitch.size.height / 2
+        track.clipsToBounds = true
+        fill.isUserInteractionEnabled = false
+        fill.layer.cornerRadius = LHSwitch.size.height / 2
+        track.addSubview(fill)
+        addSubview(track)
+        for label in [onLabel, offLabel] {
+            label.fillColor = UIColor.clear.cgColor
+            label.lineWidth = 1
+            label.lineCap = .round
+            track.layer.addSublayer(label)
+        }
+        thumb.isUserInteractionEnabled = false
+        thumb.backgroundColor = .white
+        thumb.layer.cornerRadius = LHSwitch.thumbSide / 2
+        thumb.layer.shadowColor = UIColor.black.cgColor
+        thumb.layer.shadowOpacity = 0.2
+        thumb.layer.shadowRadius = 3
+        thumb.layer.shadowOffset = CGSize(width: 0, height: 2)
+        addSubview(thumb)
+        isAccessibilityElement = true
+        applyColours()
+        labelsObserver = NotificationCenter.default.addObserver(
+            forName: UIAccessibility.onOffSwitchLabelsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.layoutLabels()
+        }
+    }
+
+    deinit {
+        if let observer = labelsObserver { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    override var intrinsicContentSize: CGSize { LHSwitch.size }
+    override func sizeThatFits(_ size: CGSize) -> CGSize { LHSwitch.size }
+
+    override var isEnabled: Bool {
+        didSet { alpha = isEnabled ? 1 : 0.5 }
+    }
+
+    func setOn(_ on: Bool, animated: Bool) {
+        isOn = on
+        guard animated, window != nil else {
+            layoutState(on: on, stretched: false)
+            return
+        }
+        UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.layoutState(on: on, stretched: false)
+        })
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutState(on: isTracking ? dragValue : isOn, stretched: isTracking)
+        layoutLabels()
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        applyColours()
+    }
+
+    private var isRTL: Bool { effectiveUserInterfaceLayoutDirection == .rightToLeft }
+
+    private func applyColours() {
+        let offTrack: UIColor
+        if #available(iOS 13.0, *) { offTrack = .systemFill } else { offTrack = UIColor(white: 0.47, alpha: 0.16) }
+        track.backgroundColor = offTrack
+        fill.backgroundColor = onTintColor ?? .systemGreen
+        onLabel.strokeColor = UIColor.white.cgColor
+        let offLabelColour: UIColor
+        if #available(iOS 13.0, *) { offLabelColour = UIColor.secondaryLabel.resolvedColor(with: traitCollection) }
+        else { offLabelColour = UIColor(white: 0.55, alpha: 1) }
+        offLabel.strokeColor = offLabelColour.cgColor
+    }
+
+    private func layoutState(on: Bool, stretched: Bool) {
+        let size = LHSwitch.size
+        track.frame = CGRect(origin: .zero, size: size)
+        fill.bounds = track.bounds   // 带缩放 transform 时只改 bounds/center，不改 frame
+        fill.center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let width = LHSwitch.thumbSide + (stretched ? LHSwitch.thumbStretch : 0)
+        let trailing = on != isRTL
+        let x = trailing ? size.width - LHSwitch.inset - width : LHSwitch.inset
+        thumb.frame = CGRect(x: x, y: LHSwitch.inset, width: width, height: LHSwitch.thumbSide)
+        fill.alpha = on ? 1 : 0
+        fill.transform = on ? .identity : CGAffineTransform(scaleX: 0.6, y: 0.6)
+        onLabel.opacity = on ? 1 : 0
+        offLabel.opacity = on ? 0 : 1
+    }
+
+    /// 「开/关标签」：开时滑块左侧一竖（I），关时右侧一个小圈（O），与系统开关相同位置。
+    private func layoutLabels() {
+        let show = UIAccessibility.isOnOffSwitchLabelsEnabled
+        onLabel.isHidden = !show
+        offLabel.isHidden = !show
+        guard show else { return }
+        let size = LHSwitch.size
+        let midY = size.height / 2
+        let onX = isRTL ? size.width - 16 : 16
+        let offX = isRTL ? 13 : size.width - 13
+        let line = UIBezierPath()
+        line.move(to: CGPoint(x: onX, y: midY - 5))
+        line.addLine(to: CGPoint(x: onX, y: midY + 5))
+        onLabel.path = line.cgPath
+        onLabel.lineWidth = 1.5
+        offLabel.path = UIBezierPath(ovalIn: CGRect(x: offX - 4.5, y: midY - 4.5, width: 9, height: 9)).cgPath
+        offLabel.lineWidth = 1.5
+    }
+
+    // MARK: 交互：点按切换；拖动按松手位置决定开关；按下时滑块拉宽。
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        touchStartedOn = isOn
+        dragValue = isOn
+        dragged = false
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.layoutState(on: self.dragValue, stretched: true)
+        })
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        let point = touch.location(in: self)
+        let previous = touch.previousLocation(in: self)
+        if abs(point.x - previous.x) > 0.5 { dragged = true }
+        guard dragged else { return true }
+        var value = point.x > bounds.midX
+        if isRTL { value.toggle() }
+        if value != dragValue {
+            dragValue = value
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+                self.layoutState(on: value, stretched: true)
+            })
+        }
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        let inside = touch.map { bounds.insetBy(dx: -24, dy: -24).contains($0.location(in: self)) } ?? false
+        let target: Bool
+        if dragged { target = dragValue } else if inside { target = !touchStartedOn } else { target = touchStartedOn }
+        setOn(target, animated: true)
+        if target != touchStartedOn { sendActions(for: .valueChanged) }
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        setOn(touchStartedOn, animated: true)
+    }
+
+    // MARK: 无障碍：与系统开关相同，读作「开关，开/关」，双击切换。
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get {
+            // 0x20000000000000 是系统开关的特征位（iOS 17 公开为 .toggleButton）。
+            var traits: UIAccessibilityTraits = [.button, UIAccessibilityTraits(rawValue: 0x20000000000000)]
+            if !isEnabled { traits.insert(.notEnabled) }
+            return traits
+        }
+        set { }
+    }
+
+    override var accessibilityValue: String? {
+        get { isOn ? "1" : "0" }
+        set { }
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard isEnabled else { return false }
+        setOn(!isOn, animated: true)
+        sendActions(for: .valueChanged)
+        return true
+    }
+}
+
 /// 1.5.8：所有开关行的基类。开关作为 accessoryView（不再手写约束，长标题不会钻到开关下面，RTL/iPad 边距由系统处理）；
 /// VoiceOver 把标题和开关合成一个元素（读作「标题, 开关, 开」，双击切换）。
 class LHSwitchCell: UITableViewCell {
-    public let control = UISwitch()
+    public let control = LHSwitch()
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -53,7 +256,7 @@ class SettingsSwitchTableViewCell: LHSwitchCell {
 
     var defaultKey: String? {
         didSet {
-            if let key = defaultKey { control.isOn = LHUserDefaults.standard.bool(forKey: key) }
+            if let key = defaultKey { control.setOn(LHUserDefaults.standard.bool(forKey: key), animated: false) }
         }
     }
 
@@ -71,7 +274,7 @@ class SettingsSwitchTableViewCell: LHSwitchCell {
         onChange = nil
     }
 
-    @objc private func didChange(sender: UISwitch!) {
+    @objc private func didChange(sender: LHSwitch!) {
         Haptics.selection()
         if let key = defaultKey {
             LHUserDefaults.standard.set(sender.isOn, forKey: key)
@@ -98,10 +301,10 @@ class TweaksEnabledSwitch: LHSwitchCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
-        control.isOn = !FileManager.default.fileExists(atPath: "/.disable_tweakinject")
+        control.setOn(!FileManager.default.fileExists(atPath: "/.disable_tweakinject"), animated: false)
     }
     
-    @objc private func didChange(sender: UISwitch!) {
+    @objc private func didChange(sender: LHSwitch!) {
         Haptics.selection()
         if control.isOn {
             enableTweaks()
@@ -131,10 +334,10 @@ class OldABIEnabledSwitch: LHSwitchCell {
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
-        control.isOn = !FileManager.default.fileExists(atPath: "/.libhooker_disableOldABI")
+        control.setOn(!FileManager.default.fileExists(atPath: "/.libhooker_disableOldABI"), animated: false)
     }
     
-    @objc private func didChange(sender: UISwitch!) {
+    @objc private func didChange(sender: LHSwitch!) {
         Haptics.selection()
         if control.isOn {
             enableOldABI()
@@ -176,7 +379,7 @@ class ConfigSwitch: LHSwitchCell {
         saveFunc = nil   // 自带的 didChange target 保留；外部回调只走 saveFunc
     }
     
-    @objc private func didChange(sender: UISwitch!) {
+    @objc private func didChange(sender: LHSwitch!) {
         Haptics.selection()
         guard let saveFunc = saveFunc else { return }
         saveFunc(sender.isOn)
