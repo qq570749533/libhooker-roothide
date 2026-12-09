@@ -20,19 +20,33 @@ static bool boolean_field(CFDictionaryRef dictionary, CFStringRef key, bool fall
         ? CFBooleanGetValue((CFBooleanRef)value) : fallback;
 }
 
+/* inheritBundle is honoured only as a nonempty string naming another bundle. */
+static CFStringRef inherit_target(CFDictionaryRef record, CFStringRef self) {
+    CFStringRef target = as_nonempty_string(field(record, CFSTR("inheritBundle")));
+    return target && !CFEqual(target, self) ? target : NULL;
+}
+
 static CFDictionaryRef select_record(CFDictionaryRef preferences,
         CFStringRef bundleIdentifier, CFStringRef executablePath) {
     CFDictionaryRef configs = as_dictionary(field(preferences, CFSTR("tweakconfigs")));
+    CFDictionaryRef fallback = as_dictionary(field(configs, CFSTR("default")));
     CFDictionaryRef record = NULL;
     if (bundleIdentifier) {
         CFDictionaryRef bundles = as_dictionary(field(configs, CFSTR("bundles")));
         record = as_dictionary(field(bundles, bundleIdentifier));
+        CFStringRef target = record ? inherit_target(record, bundleIdentifier) : NULL;
+        if (target) {
+            // Exactly one hop: the host's own inheritBundle is not followed, and a
+            // missing host falls back to default without consulting path records.
+            CFDictionaryRef host = as_dictionary(field(bundles, target));
+            return host ? host : fallback;
+        }
     }
     if (!record && executablePath) {
         CFDictionaryRef paths = as_dictionary(field(configs, CFSTR("paths")));
         record = as_dictionary(field(paths, executablePath));
     }
-    return record ? record : as_dictionary(field(configs, CFSTR("default")));
+    return record ? record : fallback;
 }
 
 static bool is_web_content(CFStringRef bundleIdentifier, CFStringRef executablePath) {

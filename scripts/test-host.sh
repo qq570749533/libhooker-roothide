@@ -45,3 +45,10 @@ worker/host-tests/symbol-cache wide shuffled --no-index-memory
 xcrun clang "${common[@]}" tests/image-lookup.c libhooker/dyld/macho-symbols.c \
     -o worker/host-tests/image-lookup
 worker/host-tests/image-lookup
+# Configurator policy contract and the real loader selection (inert fixtures, recorded dlopen).
+xcrun clang -std=c11 -Wall -Wextra -Werror "${common[@]}" -fno-omit-frame-pointer -Iinjector \
+    tests/config-policy.c injector/config-policy.c -framework CoreFoundation -o worker/host-tests/config-policy
+worker/host-tests/config-policy
+xcrun clang -std=gnu11 "${common[@]}" -Wno-deprecated-declarations -Iinjector \
+    tests/injector-config.c injector/config-policy.c -framework CoreFoundation -lobjc -o worker/host-tests/injector-config
+worker/host-tests/injector-config

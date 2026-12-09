@@ -440,6 +440,78 @@ static void test_snapshot_ownership_and_immutability(void) {
     LHConfigPolicyRelease(&policy);
 }
 
+/* App extensions: own records, inheritBundle redirection (one hop), malformed redirects. */
+static void test_extension_records(void) {
+    CFStringRef host = CFSTR("com.example.app");
+    CFStringRef widget = CFSTR("com.example.app.widget");
+    CFStringRef widgetPath = CFSTR("/private/var/containers/Bundle/Application/UUID/App.app/PlugIns/Widget.appex/Widget");
+    Fixture value = fixture();
+    CFMutableDictionaryRef hostRecord = child_dictionary(value.bundles, host);
+    CFDictionarySetValue(hostRecord, CFSTR("enableTweaks"), kCFBooleanFalse);
+    /* No extension record: default applies, the host is never inherited implicitly. */
+    expect(value.preferences, widget, widgetPath, true, true, true, true);
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, false, false, false, false);
+    CFDictionaryRemoveValue(value.defaults, CFSTR("enableTweaks"));
+
+    /* An independent extension record with its own Allow list. */
+    CFMutableDictionaryRef own = child_dictionary(value.bundles, widget);
+    CFMutableDictionaryRef ownList = custom_list(own, 0);
+    CFDictionarySetValue(ownList, CFSTR("Beta.dylib"), kCFBooleanTrue);
+    expect(value.preferences, widget, widgetPath, true, false, true, false);
+
+    /* Following the host uses the host's whole record and ignores local fields. */
+    CFDictionarySetValue(own, CFSTR("inheritBundle"), host);
+    expect(value.preferences, widget, widgetPath, false, false, false, false);
+    CFDictionarySetValue(hostRecord, CFSTR("enableTweaks"), kCFBooleanTrue);
+    CFMutableDictionaryRef hostList = custom_list(hostRecord, 1);
+    CFDictionarySetValue(hostList, CFSTR("Alpha.dylib"), kCFBooleanTrue);
+    expect(value.preferences, widget, widgetPath, true, false, true, true);
+
+    /* Host record removed: fall back to default, never to the follower's fields or paths. */
+    CFDictionaryRemoveValue(value.bundles, host);
+    CFMutableDictionaryRef pathRecord = child_dictionary(value.paths, widgetPath);
+    CFDictionarySetValue(pathRecord, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, true, true, true, true);
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, false, false, false, false);
+    CFDictionaryRemoveValue(value.defaults, CFSTR("enableTweaks"));
+    CFDictionaryRemoveValue(value.paths, widgetPath);
+    CFDictionarySetValue(value.bundles, host, CFSTR("not a record"));
+    expect(value.preferences, widget, widgetPath, true, true, true, true);
+
+    /* Exactly one hop: the host's own inheritBundle is not resolved. */
+    hostRecord = child_dictionary(value.bundles, host);
+    CFDictionarySetValue(hostRecord, CFSTR("inheritBundle"), CFSTR("com.example.other"));
+    CFMutableDictionaryRef other = child_dictionary(value.bundles, CFSTR("com.example.other"));
+    CFDictionarySetValue(other, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, true, true, true, true);
+    expect(value.preferences, host, NULL, false, false, false, false);
+
+    /* Self, empty, and non-string redirects leave an ordinary record. */
+    CFDictionaryRemoveValue(hostRecord, CFSTR("inheritBundle"));
+    CFDictionarySetValue(hostRecord, CFSTR("enableTweaks"), kCFBooleanFalse);
+    CFTypeRef invalid[] = {widget, CFSTR(""), kCFBooleanTrue, kCFNull};
+    for (size_t index = 0; index < sizeof(invalid) / sizeof(invalid[0]); index++) {
+        CFDictionarySetValue(own, CFSTR("inheritBundle"), invalid[index]);
+        expect(value.preferences, widget, widgetPath, true, false, true, false);
+    }
+    int number = 1;
+    CFNumberRef numeric = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &number);
+    CHECK(numeric != NULL);
+    CFDictionarySetValue(own, CFSTR("inheritBundle"), numeric);
+    CFRelease(numeric);
+    expect(value.preferences, widget, widgetPath, true, false, true, false);
+    /* inheritBundle has no meaning in path or default records. */
+    CFDictionaryRemoveValue(value.bundles, widget);
+    CFDictionarySetValue(value.defaults, CFSTR("inheritBundle"), host);
+    expect(value.preferences, widget, widgetPath, true, true, true, true);
+    pathRecord = child_dictionary(value.paths, widgetPath);
+    CFDictionarySetValue(pathRecord, CFSTR("inheritBundle"), host);
+    expect(value.preferences, NULL, widgetPath, true, true, true, true);
+    CFRelease(value.preferences);
+}
+
 int main(void) {
     test_original_defaults();
     test_record_precedence();
@@ -453,6 +525,7 @@ int main(void) {
     test_exact_web_content_gate();
     test_malformed_containers_and_identities();
     test_snapshot_ownership_and_immutability();
+    test_extension_records();
     printf("config-policy: %u checks passed (real CoreFoundation containers)\n", checks);
     return EXIT_SUCCESS;
 }

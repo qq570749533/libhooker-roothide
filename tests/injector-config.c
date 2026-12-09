@@ -121,6 +121,20 @@ int main(void) {
     reset_loads();tweaks_iterate(&context);
     REQUIRE(loadCount==2);check_name(0,"Manager.dylib");check_name(1,"PluginB.dylib");
 
+    // App extensions are matched by their own CFBundleIdentifier (main bundle = the .appex).
+    ProcessContext appex={.isUIProcess=true,.executableName=CFSTR("PolicyFixture"),
+        .bundleIdentifier=CFSTR("com.example.app.widget"),
+        .logicalPath=CFSTR("/private/var/containers/Bundle/Application/UUID/App.app/PlugIns/Widget.appex/PolicyFixture")};
+    prefs("<key>tweakconfigs</key><dict><key>bundles</key><dict><key>com.example.app.widget</key><dict><key>enableTweaks</key><false/></dict></dict></dict>");
+    no_plugins(&appex);
+    // A following extension uses the host record; without one it uses default.
+    prefs("<key>tweakconfigs</key><dict><key>bundles</key><dict><key>com.example.app</key><dict><key>enableTweaks</key><false/></dict>"
+          "<key>com.example.app.widget</key><dict><key>inheritBundle</key><string>com.example.app</string></dict></dict></dict>");
+    no_plugins(&appex);
+    prefs("<key>tweakconfigs</key><dict><key>bundles</key><dict>"
+          "<key>com.example.app.widget</key><dict><key>inheritBundle</key><string>com.example.app</string></dict></dict></dict>");
+    all_plugins(&appex);
+
     // New app configuration is consulted on the next process/scan, never during loads.
     prefs("");
     reset_loads();rewriteOnFirstLoad=true;tweaks_iterate(&context);

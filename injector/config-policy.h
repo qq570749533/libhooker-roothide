@@ -28,6 +28,16 @@ extern "C" {
  * dictionary under paths, then dictionary under default, then built-in defaults.
  * Missing or non-dictionary candidates are skipped. An empty dictionary IS a
  * complete selected record. There is no field inheritance from other records.
+ *
+ * Record redirection (App extensions following their host app):
+ *   bundles[id] = { inheritBundle: "host.bundle.id" }
+ * is followed exactly once when inheritBundle is a nonempty CFString that differs
+ * from id. The selected record is then bundles[host] as a whole; when that is
+ * missing or not a dictionary, default is used (path records are not consulted).
+ * The host record's own inheritBundle is never followed. All other fields of a
+ * following record are ignored. A non-string, empty or self-referencing
+ * inheritBundle leaves the record an ordinary record. inheritBundle is never
+ * read from paths or default records.
  * The caller supplies an already normalized logical path (including any jbroot
  * or /rootfs removal); this module never normalizes or folds case in a path.
  *
