@@ -30,7 +30,14 @@ class ConfigViewController: UITableViewController {
     /// 1.6.0：上一次渲染到表格的结构。就地增删分区/行时以它为旧状态（不再从表格结构反推）。
     private struct Layout: Equatable { var enable: Bool; var custom: Bool; var follow: Bool; var row1: Bool }
     private var rendered: Layout?
-    private var layout: Layout { Layout(enable: enableTweaks, custom: customConfig, follow: followHost, row1: hasSecondRow) }
+    private var layout: Layout { Layout(enable: enableTweaks, custom: customConfig, follow: followHost || defaultLocked, row1: hasSecondRow) }
+    /// 1.6.0 白名单：页面展示时生效的模式。模式在别处被切换后，这一页显示的已不是当前那套配置。
+    private var mode: LHConfigMode = .deny
+    private var shownMode: LHConfigMode?
+    private var allowlist: Bool { mode == .allow }
+    private var isDefaultPage: Bool { launchService.map { $0.bundle.isEmpty && $0.path.isEmpty } ?? false }
+    /// 白名单模式下默认配置固定为「不注入」，页面只读。
+    private var defaultLocked: Bool { allowlist && isDefaultPage }
     private var isExtension: Bool { launchService?.isAppExtension ?? false }
     /// 第 0 区第 1 行：扩展页面是「跟随宿主」开关；App 页面有扩展时是「App 插件」入口。
     private var hasSecondRow: Bool { isExtension || !extensions.isEmpty }
@@ -205,6 +212,14 @@ class ConfigViewController: UITableViewController {
         let color: UIColor
         if followHost {
             text = String(localizationKey: "Following Host"); color = .lhAccent
+        } else if allowlist {
+            if isDefaultPage {
+                text = String(localizationKey: "Default Configuration"); color = .systemGray
+            } else if enableTweaks {
+                text = String(localizationKey: customConfig ? "Allowed · Custom" : "Allowed"); color = .lhAccent
+            } else {
+                text = String(localizationKey: "Not Allowed"); color = .systemGray
+            }
         } else if !enableTweaks {
             text = String(localizationKey: "Tweaks Off"); color = LH.Color.dangerText
         } else if customConfig {
@@ -217,6 +232,10 @@ class ConfigViewController: UITableViewController {
             text = String(localizationKey: "Inherited"); color = .systemGray
         }
         headerView.configure(service: service, badgeText: text, badgeColor: color)
+        if let item = navigationItem.rightBarButtonItem {
+            item.title = String(localizationKey: allowlist ? "Remove from Allowlist" : "Inherit")
+            if defaultLocked { item.isEnabled = false }
+        }
         view.setNeedsLayout()
     }
 
@@ -245,7 +264,7 @@ class ConfigViewController: UITableViewController {
         if !isOn {
             let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
             var start = LHProcessConfiguration.ownRecord(in: configs, bundle: service.hostBundle)
-                ?? configs["default"] as? [String: Any] ?? [:]
+                ?? (allowlist ? LHConfigMigration.blockedDefault : configs["default"] as? [String: Any] ?? [:])
             start.removeValue(forKey: LHProcessConfiguration.inheritBundleKey)
             currentRecord = start
         }
@@ -284,9 +303,13 @@ class ConfigViewController: UITableViewController {
 
     @objc private func useInheritedConfiguration() {
         guard isInteractive, let service = launchService else { return }
-        let alert = UIAlertController(title: String(localizationKey: "Use Inherited Configuration"),
-                                      message: String(localizationKey: "Remove this process override and use the next matching path or default record."),
-                                      preferredStyle: .alert)
+        let alert = allowlist
+            ? UIAlertController(title: String(localizationKey: "Remove from Allowlist"),
+                                message: String(localizationKey: "Remove this process's record. In allowlist mode it will no longer load any tweaks."),
+                                preferredStyle: .alert)
+            : UIAlertController(title: String(localizationKey: "Use Inherited Configuration"),
+                                message: String(localizationKey: "Remove this process override and use the next matching path or default record."),
+                                preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
@@ -331,12 +354,13 @@ class ConfigViewController: UITableViewController {
         if indexPath.section == 0 || (indexPath.section == 1 && indexPath.row == 0) {
             let cell = tableView.dequeueReusableCell(withIdentifier: "SwitchCell", for: indexPath) as! SettingsSwitchTableViewCell
             let enable = indexPath.section == 0
-            cell.textLabel?.text = String(localizationKey: enable ? "Enable Tweaks" : "Custom Tweak Selection")
+            cell.textLabel?.text = String(localizationKey: enable ? (allowlist && !isDefaultPage ? "Allow Injection" : "Enable Tweaks")
+                                                                  : "Custom Tweak Selection")
             cell.imageView?.image = enable ? SettingsIcon.make(["bolt.fill"], tint: .brand)
                                            : SettingsIcon.make(["checklist", "list.bullet"], tint: .brand)
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.backgroundColor = ThemeManager.backgroundColour
-            cell.control.isEnabled = !(enable && followHost)   // 跟随宿主时只显示宿主的值
+            cell.control.isEnabled = !(enable && (followHost || defaultLocked))   // 跟随宿主 / 白名单默认配置：只显示
             cell.control.lhSetOn(enable ? enableTweaks : customConfig, animated: false)
             cell.onChange = { [weak self] isOn in
                 if enable { self?.enablePressed(isOn) } else { self?.overrideConfigPressed(isOn) }
@@ -402,7 +426,12 @@ class ConfigViewController: UITableViewController {
             if let error = LHUserDefaults.standard.lastError {
                 return String(localizationKey: "Pull to refresh and retry reading settings.") + "\n" + error.localizedDescription
             }
-            var text = String(localizationKey: "Disabling tweaks skips all tweaks in this process. A process override replaces the whole record: bundle, then executable path, then default, then built-in settings. Restart the target app or respring SpringBoard to apply changes.")
+            if defaultLocked {
+                return String(localizationKey: "In allowlist mode, processes that are not listed never load tweaks. The default configuration cannot be changed.")
+            }
+            var text = String(localizationKey: allowlist
+                ? "Allowlist mode: only allowed processes load tweaks. Helper processes such as WebContent, App extensions and daemons must be allowed separately. Restart the target app or respring SpringBoard to apply changes."
+                : "Disabling tweaks skips all tweaks in this process. A process override replaces the whole record: bundle, then executable path, then default, then built-in settings. Restart the target app or respring SpringBoard to apply changes.")
             if isExtension {
                 text += "\n\n" + String(localizationKey: followHost
                     ? "This extension uses the host app's configuration. Changes to the host apply here too."
@@ -441,6 +470,11 @@ class ConfigViewController: UITableViewController {
             }
             self.navigationItem.rightBarButtonItem?.isEnabled = self.preferencesReady
             self.refreshControl?.endRefreshing()
+            if let shown = self.shownMode, self.preferencesReady, LHUserDefaults.standard.mode != shown {
+                // 配置模式在别处被切换：这一页显示的已不是当前生效的那套配置。
+                self.navigationController?.popToRootViewController(animated: true)
+                return
+            }
             self.applySnapshot()
             if self.hasShownSnapshot {
                 // 已在展示：就地同步（行数变化时 applyStateInPlace 自己退回 reloadData）。
@@ -488,20 +522,31 @@ class ConfigViewController: UITableViewController {
     }
 
     private func applySnapshot() {
-        let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
+        let defaults = LHUserDefaults.standard
+        let configs = defaults.dictionary(forKey: "tweakconfigs") ?? [:]
+        mode = defaults.mode
+        if preferencesReady { shownMode = mode }
         var shown: [String: Any] = [:]
         if let service = launchService {
             // 1.6.0：跟随记录 {inheritBundle} 显示宿主生效的配置（以前会读到空记录，把「启用插件」显示成默认的开）。
             let own = LHProcessConfiguration.ownRecord(in: configs, bundle: service.bundle)
             followHost = service.isAppExtension && LHProcessConfiguration.inheritedHost(of: own, bundle: service.bundle) != nil
-            shown = LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path) ?? [:]
+            if defaultLocked {
+                shown = LHConfigMigration.blockedDefault
+            } else {
+                // 白名单下没有记录 = 不注入（注入端不回退到 default）。
+                shown = LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path,
+                                                               allowlist: allowlist) ?? (allowlist ? LHConfigMigration.blockedDefault : [:])
+            }
             currentRecord = followHost ? [:] : shown
         } else { currentRecord = [:]; followHost = false }
-        enableTweaks = shown["enableTweaks"] as? Bool ?? true
-        customConfig = shown["customConfig"] as? Bool ?? false
-        allowDeny = (shown["allowDeny"] as? Int) == 0 ? 0 : 1
+        // 1.6.0：与注入端同样严格的类型判断（<false/> 不是 allowDeny 0，整数 0/1 不是布尔）。
+        enableTweaks = LHStrict.bool(shown["enableTweaks"]) ?? true
+        customConfig = LHStrict.bool(shown["customConfig"]) ?? false
+        allowDeny = LHStrict.int(shown["allowDeny"]) == 0 ? 0 : 1
         // Keep saved entries for temporarily uninstalled tweaks, including on scan failures.
-        var tweaks = (shown["tweakConfigs"] as? [String: Bool] ?? [:])
+        var tweaks = (shown["tweakConfigs"] as? [String: Any] ?? [:])
+            .compactMapValues { LHStrict.bool($0) }
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
@@ -512,31 +557,9 @@ class ConfigViewController: UITableViewController {
         if isViewLoaded { updateHeader() }
     }
 
-    private static func differsFromInherited(_ record: [String: Any], service: LaunchService,
-                                             configs: [String: Any]) -> Bool {
-        if service.bundle.isEmpty && service.path.isEmpty { return true }   // 默认规则本身
-        var base = configs
-        if !service.bundle.isEmpty {
-            var bundles = configs["bundles"] as? [String: Any] ?? [:]
-            bundles[service.bundle] = nil
-            base["bundles"] = bundles
-        } else {
-            var paths = configs["paths"] as? [String: Any] ?? [:]
-            paths[LHPaths.logical(service.path)] = nil
-            base["paths"] = paths
-        }
-        let inherited = LHProcessConfiguration.record(in: base, bundle: service.bundle, path: service.path) ?? [:]
-        func effective(_ r: [String: Any]) -> (Bool, Bool, Int, Set<String>) {
-            let on = Set((r["tweakConfigs"] as? [String: Bool] ?? [:]).filter { $0.value }.keys)
-            return (r["enableTweaks"] as? Bool ?? true, r["customConfig"] as? Bool ?? false,
-                    (r["allowDeny"] as? Int) == 0 ? 0 : 1, on)
-        }
-        let a = effective(record), b = effective(inherited)
-        return !(a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3)
-    }
-
     private func save() {
         guard isInteractive, let service = launchService else { return }
+        guard !defaultLocked else { return }   // 白名单模式下默认配置固定为不注入
         let defaults = LHUserDefaults.standard
         if followHost && service.isAppExtension {
             // 1.6.0：跟随记录只有这一个字段；注入端忽略跟随记录的其他字段。
@@ -550,8 +573,10 @@ class ConfigViewController: UITableViewController {
             record["allowDeny"] = allowDeny // 0 = Allow selected only; 1 = Deny selected.
             record["tweakConfigs"] = Dictionary(uniqueKeysWithValues: tweaksList.map { ($0.name, $0.state) })
             // 1.5.9.5：与继承的规则效果完全相同时不留独立记录（回到「继承默认」，不算已自定义）。
-            let keep = Self.differsFromInherited(record, service: service,
-                                                 configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:])
+            // 1.6.0：比较时按注入端的严格规则归一化；关闭的记录其他字段无效（不再留下「已自定义」残留）。
+            let keep = LHProcessConfiguration.differsFromInherited(record, bundle: service.bundle, path: service.path,
+                                                                   configs: defaults.dictionary(forKey: "tweakconfigs") ?? [:],
+                                                                   allowlist: allowlist)
             defaults.setProcessConfiguration(keep ? record : nil, bundle: service.bundle, path: service.path)
         }
         let saved = defaults.synchronize()
@@ -607,7 +632,7 @@ class ConfigViewController: UITableViewController {
             guard let cell = tableView.cellForRow(at: indexPath) else { continue }
             switch (indexPath.section, indexPath.row) {
             case (0, 0):
-                (cell as? SettingsSwitchTableViewCell)?.control.isEnabled = !followHost
+                (cell as? SettingsSwitchTableViewCell)?.control.isEnabled = !(followHost || defaultLocked)
                 (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks, animated: true)
             case (0, 1):
                 if isExtension { (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(followHost, animated: true) }
