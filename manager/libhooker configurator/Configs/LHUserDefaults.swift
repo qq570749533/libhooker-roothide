@@ -362,6 +362,9 @@ final class LHUserDefaults {
             }
             throw error
         }
+        // A 0-byte file is no configuration for the engine (it loads everything); read it as
+        // empty so the UI matches the engine and the next save replaces it.
+        if data.isEmpty { return [:] }
         let value = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
         guard let dictionary = value as? [String: Any] else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSPropertyListReadCorruptError,
@@ -468,6 +471,13 @@ final class LHUserDefaults {
         }
         guard rename(temporary.path, url.path) == 0 else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil)
+        }
+        // Make the rename durable. Best effort: the new file is already in place,
+        // so a failure here is not a failed save.
+        let directoryFD = open(directory.path, O_RDONLY)
+        if directoryFD >= 0 {
+            while fsync(directoryFD) != 0 && errno == EINTR {}
+            close(directoryFD)
         }
     }
 }
