@@ -19,16 +19,22 @@ class RootTableViewController: BaseTableViewController {
         #endif
     }
     #if LHC_ROOTHIDE
-    /// 1.6.0：注入端忽略配置文件（符号链接、非普通文件、超过 4 MiB）时，顶部多一行「修复配置文件」。
-    private var moreRows: [GlobalRow] {
-        let rows: [GlobalRow] = [.defaults, .restore, .reset]
-        return LHUserDefaults.standard.problem != nil ? [.repairFile] + rows : rows
-    }
+    /// 1.6.0：注入端忽略配置文件（符号链接、非普通文件、超过 4 MiB、不是字典 plist）时，多一行「修复配置文件」。
+    /// 存成属性，只在 reloadData 之前（reloadTableRows）按当前状态刷新，行数在两次 reload 之间不会变。
+    private var moreRows: [GlobalRow] = [.defaults, .restore, .reset]
     private let moreSection = 3
     #else
     private let moreRows: [GlobalRow] = []
     private let moreSection = -1
     #endif
+    /// Refreshes the cached row lists, then reloads (the only way the table is reloaded here).
+    private func reloadTableRows() {
+        #if LHC_ROOTHIDE
+        let rows: [GlobalRow] = [.defaults, .restore, .reset]
+        moreRows = LHUserDefaults.standard.problem != nil ? [.repairFile] + rows : rows
+        #endif
+        tableView.reloadData()
+    }
     /// 1.6.0：黑/白名单切换在左上角（与右上角「作者」对称），切换写入期间不可操作。
     private var modeSwitchInFlight = false
     private var modeItem: UIBarButtonItem?
@@ -106,7 +112,7 @@ class RootTableViewController: BaseTableViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Apply"), style: .done,
                                                             target: self, action: #selector(showAlert(_:)))
         DeviceInfo.shared.loadRemoteJailbreakData {
-            DispatchQueue.main.async { self.tableView.reloadData() }
+            DispatchQueue.main.async { self.reloadTableRows() }
         }
         #endif
         refreshControl = UIRefreshControl()
@@ -165,7 +171,7 @@ class RootTableViewController: BaseTableViewController {
                 return
             }
             self.refreshControl?.endRefreshing()
-            self.tableView.reloadData()
+            self.reloadTableRows()
         }
         DeviceInfo.shared.refreshPackagesList(completion: finished)
         LHUserDefaults.standard.reloadAsync { [weak self] success in
@@ -297,7 +303,7 @@ class RootTableViewController: BaseTableViewController {
         guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         titleLabel.sizeToFit()
         titleContainer.frame.size = titleLabel.frame.size
-        tableView.reloadData()
+        reloadTableRows()
     }
 
     /// 1.5.8：只更新可见头图的状态胶囊（不重建单元格，不触发整表布局）。
@@ -375,8 +381,9 @@ class RootTableViewController: BaseTableViewController {
             return cell
         }
         if indexPath.section == moreSection {
-            let row = moreRows[indexPath.row]
             let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
+            guard moreRows.indices.contains(indexPath.row) else { return cell }
+            let row = moreRows[indexPath.row]
             if row == .repairFile {
                 cell.textLabel?.text = String(localizationKey: "Fix Preference File")
                 cell.textLabel?.textColor = .systemOrange
@@ -443,17 +450,21 @@ class RootTableViewController: BaseTableViewController {
                 switch row {
                 case .compatibility: key = "Tweak Compatibility"
                 case .defaults: key = "Default Configuration"
+                case .restore: key = "Restore Backup"
+                case .repairFile: key = "Fix Preference File"
                 default: key = "Reset Configuration"
                 }
                 cell.textLabel?.text = String(localizationKey: key)
-                cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
+                cell.textLabel?.textColor = row == .reset ? .systemRed : (row == .repairFile ? .systemOrange : ThemeManager.labelColour)
                 cell.textLabel?.font = LHFont.body()   // 1.5.8：与「更多」分区共用 DefaultCell，显式设置字体避免复用串字
                 cell.textLabel?.lhAdjustsFontForContentSize()
                 cell.accessoryView = nil
-                cell.accessoryType = row == .reset ? .none : .disclosureIndicator
+                cell.accessoryType = row == .compatibility || row == .defaults ? .disclosureIndicator : .none
                 switch row {
                 case .compatibility: cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "checkmark.circle.fill"], tint: .brand)
                 case .defaults: cell.imageView?.image = SettingsIcon.make(["slider.horizontal.3"], tint: .brand)
+                case .restore: cell.imageView?.image = SettingsIcon.make(["clock.arrow.circlepath", "arrow.uturn.backward"], tint: .brand)
+                case .repairFile: cell.imageView?.image = SettingsIcon.make(["exclamationmark.triangle.fill", "exclamationmark.circle.fill"], tint: .danger)
                 default: cell.imageView?.image = SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
                 }
                 return cell
@@ -528,7 +539,7 @@ class RootTableViewController: BaseTableViewController {
         }
         #if LHC_ROOTHIDE
         if section == 1, LHUserDefaults.standard.problem != nil {
-            return String(localizationKey: "libhooker ignores the preference file (a symbolic link, not a regular file, or larger than 4 MB) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More.")
+            return String(localizationKey: "libhooker ignores the preference file (a symbolic link, not a regular file, larger than 4 MB, or not a valid property list) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More.")
         }
         if section == 1 {
             return String(localizationKey: "The global Tweaks switch disables all tweak injection. Webpage tweaks also require this switch. Changes take effect when each process restarts.")
@@ -556,7 +567,7 @@ class RootTableViewController: BaseTableViewController {
         // moreRows can change (repair row) between a reload and the tap; never index past it.
         guard indexPath.section != moreSection || moreRows.indices.contains(indexPath.row) else {
             tableView.deselectRow(at: indexPath, animated: true)
-            tableView.reloadData()
+            reloadTableRows()
             return
         }
         let row: GlobalRow? = indexPath.section == moreSection ? moreRows[indexPath.row]
@@ -597,8 +608,8 @@ class RootTableViewController: BaseTableViewController {
                                               preferredStyle: .alert)
                 alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
                     #if LHC_ROOTHIDE
-                    // 先备份；备份失败就不重置。按文件里最新的模式重置（在锁内决定），另一种模式的配置不动。
-                    guard self.backupBeforeReplacing() else { return }
+                    // 在锁内先备份刚读到的最新文件（备份失败就不重置），再按其中的模式重置，另一种模式的配置不动。
+                    LHUserDefaults.standard.backUpBeforeSaving()
                     LHUserDefaults.standard.update(LHConfigMigration.resettingActive())
                     #else
                     LHUserDefaults.standard.set(nil, forKey: "tweakconfigs")
@@ -609,7 +620,7 @@ class RootTableViewController: BaseTableViewController {
                     #endif
                     if LHUserDefaults.standard.synchronize() {
                         // synchronize already publishes the saved snapshot; no second disk read.
-                        self.tableView.reloadData()
+                        self.reloadTableRows()
                     } else {
                         self.showPreferenceError()
                     }
@@ -733,8 +744,11 @@ extension RootTableViewController {
     /// 一次 update + synchronize 完成切换（原子写）。覆盖已存的另一套配置前先备份整个文件。
     fileprivate func performModeSwitch(to target: LHConfigMode, seed: LHSwitchSeed) {
         let defaults = LHUserDefaults.standard
-        if case .keep = seed {} else if let stash = defaults.dictionary(forKey: LHConfigMode.stashKey), !stash.isEmpty {
-            guard backupBeforeReplacing() else { return }
+        if case .keep = seed {} else {
+            // 新生成的白名单会覆盖已存的另一套：在锁内按最新文件判断，确实要覆盖非空的另一套时先备份。
+            defaults.backUpBeforeSaving(when: { root in
+                LHConfigMode.current(in: root) != target && !(root[LHConfigMode.stashKey] as? [String: Any] ?? [:]).isEmpty
+            })
         }
         modeSwitchInFlight = true
         updateModeItem()
@@ -743,12 +757,12 @@ extension RootTableViewController {
         let switching = LHConfigMigration.switching(to: target, seed: seed)
         defaults.update { root in
             changed = LHConfigMode.current(in: root) != target
-            return switching(root)
+            return changed ? switching(root) : root
         }
         let saved = defaults.synchronize()
         modeSwitchInFlight = false
         updateModeItem()
-        tableView.reloadData()
+        reloadTableRows()
         guard saved else { showPreferenceError(); return }
         guard changed else { return }
         Haptics.warning()
@@ -789,22 +803,10 @@ extension RootTableViewController {
             defaults.update(LHConfigMigration.repairingAllowDefault())
             if !defaults.synchronize() { self?.showPreferenceError() }
             self?.updateModeItem()
-            self?.tableView.reloadData()
+            self?.reloadTableRows()
         })
         alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
-    }
-
-    /// Backs up the whole file before a reset, restore, repair or a switch that overwrites the stash.
-    /// Shows an alert and returns false when that fails (the caller then changes nothing).
-    fileprivate func backupBeforeReplacing(prune: Bool = true) -> Bool {
-        do {
-            try LHConfigMigration.backup(LHPaths.preferencesURL(), prune: prune)
-            return true
-        } catch {
-            showSettingsError(String(localizationKey: "The backup could not be created, so nothing was changed."), error)
-            return false
-        }
     }
 
     fileprivate func showSettingsError(_ message: String, _ error: Error) {
@@ -824,18 +826,20 @@ extension RootTableViewController {
         case .symbolicLink: reason = "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process."
         case .notRegularFile: reason = "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process."
         case .tooLarge: reason = "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process."
+        case .invalidPlist: reason = "The preference file is not a valid property list dictionary. libhooker ignores it and loads every tweak into every process."
         }
         let alert = LHAlertController(title: String(localizationKey: "Fix Preference File"),
                                       message: String(localizationKey: reason) + "\n\n" + String(localizationKey: "A backup is made first."),
                                       preferredStyle: .alert)
         let replace: (([String: Any]?) -> Void) = { [weak self] tree in
-            guard let self = self, self.backupBeforeReplacing() else { return }
+            guard let self = self else { return }
             let defaults = LHUserDefaults.standard
+            defaults.backUpBeforeSaving()   // 在锁内备份刚读到的文件；备份失败就什么也不改
             defaults.replaceWholeFile(with: tree)
             if !defaults.synchronize() { self.showPreferenceError() }
             Haptics.warning()
             self.updateModeItem()
-            self.tableView.reloadData()
+            self.reloadTableRows()
         }
         if problem.kind == .symbolicLink && problem.targetReadable {
             alert.addAction(LHAlertAction(title: String(localizationKey: "Replace with a Regular Copy"), style: .default) { _ in replace(nil) })
@@ -881,15 +885,14 @@ extension RootTableViewController {
                     self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
                     return
                 }
-                // 先备份当前状态（恢复选错了还能再恢复回来；备份失败就不恢复），这时还不清理旧备份；
-                // 恢复之后再清理，且永远保留刚选中的这一份。
-                guard self.backupBeforeReplacing(prune: false) else { return }
+                // 在锁内先备份当前状态（恢复选错了还能再恢复回来；备份失败就不恢复）；
+                // 只有恢复成功后才清理旧备份，且永远保留刚选中的这一份。
+                defaults.backUpBeforeSaving(protecting: backup)
                 defaults.replaceWholeFile(with: tree)
                 if !defaults.synchronize() { self.showPreferenceError() }
-                LHConfigMigration.pruneBackups(of: url, protecting: backup)
                 Haptics.warning()
                 self.updateModeItem()
-                self.tableView.reloadData()
+                self.reloadTableRows()
             })
         }
         sheet.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
@@ -910,6 +913,15 @@ extension UIViewController {
         let detail = LHUserDefaults.standard.lastError?.localizedDescription ?? String(localizationKey: "Unknown error")
         let alert = LHAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
                                       message: String(localizationKey: "Settings could not be read or saved. Check the preference file's permissions or contents, then try again. Failed edits are reverted.") + "\n\n" + detail,
+                                      preferredStyle: .alert)
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
+        present(alert, animated: true)
+    }
+
+    /// An edit for one mode was skipped because the file was switched to the other mode meanwhile.
+    func showModeChangedAlert() {
+        let alert = LHAlertController(title: String(localizationKey: "Not Saved"),
+                                      message: String(localizationKey: "The configuration mode was switched elsewhere, so this change was not saved. The list now shows the current mode."),
                                       preferredStyle: .alert)
         alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
         present(alert, animated: true)

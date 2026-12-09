@@ -125,27 +125,36 @@ do {
         try expect(result["tweakconfigs"] == nil, "explicit deletion persisted")
     }
 
-    try test("bad-plist-is-visible-and-never-clobbered") { directory in
+    try test("bad-plist-is-ignored-like-the-engine-and-never-clobbered") { directory in
         let url = directory.appendingPathComponent("prefs.plist")
         let broken = Data("not a plist".utf8)
         try broken.write(to: url)
         let store = LHUserDefaults(url: url)
-        try expect(store.lastError != nil, "read failure exposed")
+        try expect(store.lastError == nil && store.problem?.kind == .invalidPlist && !store.canWrite,
+                   "unparsable file reads as empty with a problem, like the engine")
         store.register(defaults: ["tweaksEnabled": true])
         store.set(false, forKey: "tweaksEnabled")
-        try expect(!store.synchronize(), "bad file blocks save")
+        try expect(!store.synchronize(), "ordinary edit refused")
         try expect(store.lastError != nil && store.bool(forKey: "tweaksEnabled"), "failed edit reverted")
         try expect(try Data(contentsOf: url) == broken, "bad file not replaced")
+        store.backUpBeforeSaving()
+        store.replaceWholeFile(with: [:])
+        try expect(store.synchronize() && store.problem == nil && (try readPlist(url)).isEmpty, "reset replaces it")
+        let backups = LHConfigMigration.backups(of: url)
+        try expect(backups.count == 1 && (try Data(contentsOf: backups[0])) == broken, "the broken bytes were backed up first")
     }
 
-    try test("non-dictionary-plist-is-visible") { directory in
+    try test("non-dictionary-plist-is-ignored-like-the-engine") { directory in
         let url = directory.appendingPathComponent("prefs.plist")
         try writePlist(["array", "instead of dictionary"], to: url)
         let before = try Data(contentsOf: url)
         let store = LHUserDefaults(url: url)
+        try expect(store.lastError == nil && store.problem?.kind == .invalidPlist, "top-level array is an ignored file")
         store.set(true, forKey: "tweaksEnabled")
-        try expect(!store.synchronize() && store.lastError != nil, "top-level array rejected")
+        try expect(!store.synchronize() && store.lastError != nil, "ordinary edit refused")
         try expect(try Data(contentsOf: url) == before, "non-dictionary file preserved")
+        store.replaceWholeFile(with: ["configurationMode": 1])
+        try expect(store.synchronize() && store.mode == .allow, "restore replaces it")
     }
 
     try test("serialization-failure-keeps-the-old-file") { directory in
@@ -298,12 +307,16 @@ do {
         let url = directory.appendingPathComponent("prefs.plist")
         try writePlist(["tweaksEnabled": false], to: url)
         let store = LHUserDefaults(url: url)
-        try Data("broken plist".utf8).write(to: url)
+        // An unreadable file is a real read failure (a broken plist is an ignored file, read as empty).
+        try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path)
         var result: Bool?
-        store.reloadAsync { result = $0 }
-        try waitUntil { result != nil }
-        try expect(result == false && store.lastError != nil && !store.bool(forKey: "tweaksEnabled"),
-                   "failed refresh retains last good values and exposes error")
+        if geteuid() != 0 {
+            store.reloadAsync { result = $0 }
+            try waitUntil { result != nil }
+            try expect(result == false && store.lastError != nil && !store.bool(forKey: "tweaksEnabled"),
+                       "failed refresh retains last good values and exposes error")
+        }
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
         try writePlist(["tweaksEnabled": true], to: url)
         result = nil
         store.reloadAsync { result = $0 }
@@ -336,7 +349,8 @@ do {
         store.setProcessConfiguration(["enableTweaks": false], bundle: "our.app", path: "")
         store.set(nil, forKey: "tweakconfigs")
         try expect(store.synchronize(), "reset succeeds")
-        let resetFile = try readPlist(url)
+        // Nothing to reset in a missing file: no file is written at all.
+        let resetFile = fm.fileExists(atPath: url.path) ? try readPlist(url) : [:]
         try expect(store.dictionary(forKey: "tweakconfigs") == nil && resetFile["tweakconfigs"] == nil,
                    "reset publishes empty snapshot without an extra read")
     }
@@ -569,6 +583,18 @@ do {
         try expect(plain.synchronize(), "saved")
         configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
         try expect((configs["bundles"] as? [String: Any])?["com.example.app"] == nil, "without a path record the entry is removed")
+        // Same as CocoaReborn: other fields survive a remove (re-adding restores the custom tweak list).
+        let custom: [String: Any] = ["enableTweaks": true, "customConfig": true, "allowDeny": 0, "tweakConfigs": ["A.dylib": true]]
+        configs = LHProcessConfiguration.removingFromAllowlist(["default": ["enableTweaks": false], "bundles": ["com.example.app": custom]],
+                                                               bundle: "com.example.app", path: exe)
+        let kept = (configs["bundles"] as? [String: Any])?["com.example.app"] as? [String: Any]
+        try expect(LHStrict.bool(kept?["enableTweaks"]) == false && LHStrict.bool(kept?["customConfig"]) == true &&
+                   kept?["tweakConfigs"] != nil && kept?.count == 4, "a record with other fields is kept as enableTweaks: false")
+        try expect(!LHProcessConfiguration.processEnabled(in: configs, bundle: "com.example.app", path: exe, allowlist: true), "and blocks")
+        configs = LHProcessConfiguration.removingFromAllowlist(["default": ["enableTweaks": false],
+            "bundles": ["com.example.app.widget": LHProcessConfiguration.followRecord(host: "com.example.app")]],
+            bundle: "com.example.app.widget", path: "")
+        try expect((configs["bundles"] as? [String: Any])?["com.example.app.widget"] == nil, "a follower is removed entirely")
     }
 
     try test("allowed-count-uses-engine-selection") { _ in
@@ -714,6 +740,94 @@ do {
         store.setNormalizedProcessConfiguration(["enableTweaks": true], bundle: "other.app", path: "", mode: .deny)
         try expect(store.synchronize() && ((try readPlist(url))["tweakconfigs"] as! [String: Any])["bundles"].map { ($0 as! [String: Any])["other.app"] == nil } == true,
                    "a page edit for the other mode is skipped")
+    }
+
+    try test("bulk-allow-leaves-followers-to-their-host") { _ in
+        let configs: [String: Any] = ["default": ["enableTweaks": false], "bundles": [
+            "h.app.widget": LHProcessConfiguration.followRecord(host: "h.app")]]
+        let result = LHConfigMigration.bulk(.allow, [LHProcessKey(bundle: "h.app.widget", path: "")], mode: .allow)(configs)
+        try expect(try plistEqual(result, configs), "the follow link is kept")
+    }
+
+    try test("backup-names-need-a-real-stamp") { directory in
+        let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
+        for suffix in ["whatever-123456", "20231114x221320", "2023111-4221320", "20231114-22132a", "20231114-221320-1x"] {
+            try Data().write(to: directory.appendingPathComponent(url.lastPathComponent + ".bak-" + suffix))
+        }
+        try writePlist(["generation": 1], to: url)
+        for _ in 0..<4 { try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_700_000_000)) }
+        try expect(LHConfigMigration.backups(of: url).count == 3, "only stamped backups are listed and pruned")
+        try expect(fm.fileExists(atPath: url.path + ".bak-whatever-123456"), "unrelated files are never pruned")
+    }
+
+    try test("backup-is-taken-under-the-lock-from-the-latest-file") { directory in
+        let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
+        try writePlist(["generation": 0], to: url)
+        for index in 0..<3 { try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_600_000_000 + Double(index))) }
+        let store = LHUserDefaults(url: url)
+        try writePlist(["generation": 1, "tweakconfigs": ["bundles": ["a.app": ["enableTweaks": false]]]], to: url)   // the other app
+        store.backUpBeforeSaving()
+        store.update(LHConfigMigration.resettingActive())
+        try expect(store.synchronize(), "reset")
+        let backups = LHConfigMigration.backups(of: url)
+        try expect(backups.count == 3 && (try LHConfigMigration.readBackup(backups[0]))["generation"] as? Int == 1,
+                   "the backup holds the edit made after this store read the file, pruned after the save")
+        try expect((try readPlist(url))["tweakconfigs"] == nil, "reset")
+        // A condition decided against the latest file can skip the backup.
+        store.backUpBeforeSaving(when: { _ in false })
+        store.set(false, forKey: "tweaksEnabled")
+        try expect(store.synchronize() && LHConfigMigration.backups(of: url) == backups, "no backup when not needed")
+        // A failed backup aborts the save.
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
+        if geteuid() != 0 {
+            store.backUpBeforeSaving()
+            store.set(true, forKey: "tweaksEnabled")
+            try expect(!store.synchronize() && LHStrict.bool((try readPlist(url))["tweaksEnabled"]) == false, "nothing written without a backup")
+        }
+    }
+
+    try test("unchanged-saves-do-not-rewrite-the-file") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["a.app": ["enableTweaks": 1]]]], to: url)
+        func inode() throws -> UInt64 {
+            var info = stat()
+            try expect(stat(url.path, &info) == 0, "stat")
+            return UInt64(info.st_ino)
+        }
+        let before = try inode()
+        let store = LHUserDefaults(url: url)
+        store.updateActiveConfigs(in: .deny, LHConfigMigration.bulk(.enable, [LHProcessKey(bundle: "b.app", path: "")], mode: .deny))
+        try expect(store.synchronize() && (try inode()) == before && store.mode == .allow, "a skipped edit writes nothing")
+        // An integer 1 is not true: repairing the type is a change (NSNumber equality would call them equal).
+        store.updateActiveConfigs(in: .allow, LHConfigMigration.bulk(.allow, [LHProcessKey(bundle: "a.app", path: "")], mode: .allow))
+        try expect(store.synchronize() && (try inode()) != before, "a type change is written")
+        try expect(LHProcessConfiguration.processEnabled(in: (try readPlist(url))["tweakconfigs"] as! [String: Any],
+                                                         bundle: "a.app", path: "", allowlist: true), "now allowed")
+    }
+
+    try test("symlink-backup-never-reads-a-fifo-and-lock-never-follows-links") { directory in
+        let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
+        let fifo = directory.appendingPathComponent("fifo")
+        try expect(mkfifo(fifo.path, 0o644) == 0, "mkfifo")
+        try fm.createSymbolicLink(at: url, withDestinationURL: fifo)
+        let backup = try LHConfigMigration.backup(url)
+        try expect(backup != nil && (try? fm.destinationOfSymbolicLink(atPath: backup!.path)) == fifo.path, "the link itself is copied")
+
+        let other = directory.appendingPathComponent("other.plist")
+        let planted = directory.appendingPathComponent("elsewhere")
+        try fm.createSymbolicLink(at: URL(fileURLWithPath: other.path + ".lock"), withDestinationURL: planted)
+        let store = LHUserDefaults(url: other)
+        store.set(false, forKey: "tweaksEnabled")
+        try expect(!store.synchronize() && !fm.fileExists(atPath: planted.path) && !fm.fileExists(atPath: other.path),
+                   "a symlinked lock file is refused and creates nothing")
+        let hard = directory.appendingPathComponent("hard.plist")
+        try Data().write(to: planted)
+        try expect(link(planted.path, hard.path + ".lock") == 0, "link")
+        let linked = LHUserDefaults(url: hard)
+        linked.set(false, forKey: "tweaksEnabled")
+        try expect(!linked.synchronize(), "a hard-linked lock file is refused")
     }
 
     try test("allowlist-fails-closed-on-wrongly-typed-enable") { _ in

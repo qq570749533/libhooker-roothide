@@ -143,7 +143,7 @@ enum LHConfigMigration {
     /// LHUserDefaults.updateActiveConfigs(in: mode)). Each process is re-checked with the engine's rule,
     /// written like a single edit (normalized: no record when it equals what it would inherit) and,
     /// with `protecting`, the recommended processes are never removed or disabled. Followers are
-    /// governed by their host and left alone in the denylist.
+    /// governed by their host: never allowed, enabled or disabled here (only removed from an allowlist).
     static func bulk(_ edit: LHBulkEdit, _ targets: [LHProcessKey], mode: LHConfigMode,
                      protecting: Bool = true) -> ([String: Any]) -> [String: Any] {
         return { configs in
@@ -160,7 +160,8 @@ enum LHConfigMigration {
                 var record = follows ? [:] : own ?? [:]
                 switch edit {
                 case .allow:
-                    guard allowlist, !enabled else { continue }
+                    // A follower is governed by its host: allowing it would silently drop the follow link.
+                    guard allowlist, !follows, !enabled else { continue }
                     record["enableTweaks"] = true
                 case .remove:
                     guard allowlist, enabled else { continue }
@@ -199,9 +200,10 @@ enum LHConfigMigration {
     /// The stamp after ".bak-": "yyyyMMdd-HHmmss" (UTC), plus "-01"…"-99" for further backups in the same
     /// second. Fixed widths keep name order equal to creation order.
     private static func isBackupStamp(_ stamp: Substring) -> Bool {
-        if stamp.count == 15 { return true }
-        return stamp.count == 18 && stamp.dropFirst(15).first == "-" &&
-            stamp.suffix(2).allSatisfy { ("0"..."9").contains($0) }
+        let characters = Array(stamp)
+        guard characters.count == 15 || (characters.count == 18 && characters[15] == "-"),
+              characters[8] == "-" else { return false }
+        return characters.indices.allSatisfy { $0 == 8 || $0 == 15 || ("0"..."9").contains(characters[$0]) }
     }
 
     static func backups(of url: URL, fileManager: FileManager = .default) -> [URL] {
@@ -230,25 +232,46 @@ enum LHConfigMigration {
         guard lstat(url.path, &info) == 0 else { return nil }
         let kind = info.st_mode & mode_t(S_IFMT)
         guard kind == mode_t(S_IFREG) || kind == mode_t(S_IFLNK) else { return nil }
+        // The engine's read rules (regular file, size limit, non-blocking): a link to a FIFO, a device or
+        // a huge file must not hang or exhaust memory; the link itself is copied then.
+        var linkTarget: Data?
+        if kind == mode_t(S_IFLNK),
+           case .data(let data)? = try? lhReadRegularFile(url.path, follow: true, maxBytes: LHPaths.maxConfigurationBytes) {
+            linkTarget = data
+        }
+        let target = try writeBackup(of: url, now: now) { target in
+            if let data = linkTarget { try data.write(to: target, options: .withoutOverwriting) }
+            else { try fileManager.copyItem(at: url, to: target) }
+        }
+        if prune { pruneBackups(of: url, protecting: nil, fileManager: fileManager) }
+        return target
+    }
+
+    /// Stores `data` (the file's bytes as just read under the preferences lock) as a new backup of `url`.
+    /// Never prunes; the caller prunes once its save succeeded.
+    @discardableResult
+    static func backup(_ data: Data, of url: URL, now: Date = Date()) throws -> URL {
+        try writeBackup(of: url, now: now) { try data.write(to: $0, options: .withoutOverwriting) }
+    }
+
+    /// Picks the first unused backup name for `now` and creates it with `write`.
+    private static func writeBackup(of url: URL, now: Date, _ write: (URL) throws -> Void) throws -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(identifier: "UTC")   // sortable and pruned by name across time-zone changes
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let base = url.lastPathComponent + backupInfix + formatter.string(from: now)
-        let linkTarget = kind == mode_t(S_IFLNK) ? try? Data(contentsOf: url) : nil
         for sequence in 0..<100 {
             let name = sequence == 0 ? base : base + "-" + (sequence < 10 ? "0" : "") + String(sequence)
             let target = url.deletingLastPathComponent().appendingPathComponent(name)
             var existing = stat()
             if lstat(target.path, &existing) == 0 { continue }   // never overwrite an earlier backup
             do {
-                if let data = linkTarget { try data.write(to: target, options: .withoutOverwriting) }
-                else { try fileManager.copyItem(at: url, to: target) }
+                try write(target)
             } catch {
                 if lstat(target.path, &existing) == 0 { continue }   // lost a race for this name
                 throw error
             }
-            if prune { pruneBackups(of: url, protecting: nil, fileManager: fileManager) }
             return target
         }
         throw NSError(domain: NSPOSIXErrorDomain, code: Int(EEXIST), userInfo: nil)
@@ -275,7 +298,7 @@ enum LHConfigMigration {
         let data = try Data(contentsOf: url)
         guard let tree = try PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any] else {
             throw NSError(domain: NSCocoaErrorDomain, code: NSPropertyListReadCorruptError,
-                          userInfo: [NSLocalizedDescriptionKey: "The libhooker preferences must contain a dictionary."])
+                          userInfo: [NSLocalizedDescriptionKey: NSLocalizedString("The libhooker preferences must contain a dictionary.", comment: "")])
         }
         return tree
     }

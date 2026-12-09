@@ -114,6 +114,14 @@ visible_keys = set(re.findall(r'String\(localizationKey: "([^"\\]+)"\)', selecte
 for key in visible_keys:
     assert key in english, f"Missing English help: {key}"
     assert key in chinese, f"Missing Simplified Chinese help: {key}"
+# Errors created by the preference store (shown through showPreferenceError) are localized too.
+configs = read(APP / "Configs/LHUserDefaults.swift") + read(APP / "Configs/LHConfigMigration.swift")
+store_keys = set(re.findall(r'NSLocalizedString\("([^"\\]+)", comment: ""\)', configs))
+assert store_keys, "preference store errors must be localized"
+for key in store_keys:
+    assert key in english, f"Missing English error text: {key}"
+    assert key in chinese, f"Missing Simplified Chinese error text: {key}"
+visible_keys |= store_keys
 assert chinese["Allow (0)"] == "允许" and chinese["Deny (1)"] == "禁止"
 for path in [APP / "Info.plist", ROOT / "Entitlements.plist", ROOT / "Entitlements-roothide.plist"]:
     with path.open("rb") as handle:

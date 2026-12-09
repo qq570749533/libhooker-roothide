@@ -46,6 +46,26 @@ enum LHStrict {
         #endif
         return result >= Int64(Int32.min) && result <= Int64(Int32.max) ? Int(result) : nil
     }
+
+    /// Property-list equality with the same type distinctions: a boolean never equals an integer and an
+    /// integer never equals a float (NSNumber.isEqual would say @YES == @1). Unknown values compare unequal,
+    /// which only costs a redundant write.
+    static func plistEqual(_ a: Any, _ b: Any) -> Bool {
+        if let x = a as? [String: Any], let y = b as? [String: Any] {
+            return x.count == y.count && x.allSatisfy { key, value in y[key].map { plistEqual(value, $0) } ?? false }
+        }
+        if let x = a as? [Any], let y = b as? [Any] {
+            return x.count == y.count && zip(x, y).allSatisfy { plistEqual($0, $1) }
+        }
+        let boolA = bool(a), boolB = bool(b)
+        if boolA != nil || boolB != nil { return boolA == boolB }
+        if let x = a as? String, let y = b as? String { return x == y }
+        if let x = a as? Data, let y = b as? Data { return x == y }
+        if let x = a as? Date, let y = b as? Date { return x == y }
+        let intA = int(a), intB = int(b)
+        if intA != nil || intB != nil { return intA == intB }
+        return false
+    }
 }
 
 /// configurationMode (root key, read by the Configurator, CocoaReborn and — as a hardening — the engine):
@@ -262,10 +282,21 @@ enum LHProcessConfiguration {
 }
 
 extension LHProcessConfiguration {
-    /// Allowlist "remove": drop the process's own record. If an enabled path record would still let it
-    /// load tweaks, store a blocking bundle record over it instead (never delete the path record, which
-    /// other processes sharing the executable may rely on).
+    /// Allowlist "remove" (same as CocoaReborn): a record with other fields (a custom tweak list…) is kept
+    /// as {enableTweaks: false, …} so a later re-add restores them. Otherwise the record is dropped; if an
+    /// enabled path record would still let the process load tweaks, a blocking bundle record covers it
+    /// instead (never delete the path record, which other processes sharing the executable may rely on).
     static func removingFromAllowlist(_ configs: [String: Any], bundle: String, path: String) -> [String: Any] {
+        let own = bundle.isEmpty ? (configs["paths"] as? [String: Any])?[LHPaths.logical(path)] as? [String: Any]
+                                 : ownRecord(in: configs, bundle: bundle)
+        // A follower's own fields are ignored by the engine; nothing of it is worth keeping.
+        var kept = !bundle.isEmpty && inheritedHost(of: own, bundle: bundle) != nil ? [:] : own ?? [:]
+        kept.removeValue(forKey: inheritBundleKey)
+        kept.removeValue(forKey: "enableTweaks")
+        if !kept.isEmpty {
+            kept["enableTweaks"] = false
+            return setting(kept, in: configs, bundle: bundle, path: path)
+        }
         let base = setting(nil, in: configs, bundle: bundle, path: path)
         let stillAllowed = processEnabled(in: base, bundle: bundle, path: path, allowlist: true)
         return stillAllowed && !bundle.isEmpty ? setting(LHConfigMigrationDefaults.blocked, in: configs, bundle: bundle, path: path) : base
@@ -313,7 +344,8 @@ extension LHUserDefaults {
 /// Why the engine ignores the preference file (injector.c read_configuration): it then loads every
 /// tweak everywhere, whatever the file says. The Configurator reads such a file as empty, the same.
 struct LHPreferencesProblem: Equatable {
-    enum Kind: Equatable { case symbolicLink, notRegularFile, tooLarge }
+    /// invalidPlist: not a property list, or its root is not a dictionary.
+    enum Kind: Equatable { case symbolicLink, notRegularFile, tooLarge, invalidPlist }
     let kind: Kind
     /// A symbolic link whose target is a readable, engine-sized property-list dictionary.
     let targetReadable: Bool
@@ -380,11 +412,18 @@ final class LHUserDefaults {
     private(set) var isReloading = false
     private(set) var hasLoaded = false
     private(set) var lastError: Error?
-    /// Set when the engine ignores the file (symbolic link, not a regular file, over 4 MiB). The values
+    /// Set when the engine ignores the file (symbolic link, not a regular file, over 4 MiB, not a
+    /// dictionary property list). The values
     /// then read as empty, like the engine, and ordinary saves are refused until the file is replaced.
     private(set) var problem: LHPreferencesProblem?
     /// The next synchronize() may replace a file the engine ignores (restore, repair, reset).
     private var replacesIgnoredFile = false
+    /// The next synchronize() first backs up the file it read under the lock (see backUpBeforeSaving).
+    private struct BackupRequest {
+        let protecting: URL?
+        let condition: (([String: Any]) -> Bool)?
+    }
+    private var backupRequest: BackupRequest?
 
     /// Lists and bulk actions must not write before the preferences were read successfully: an
     /// unread store looks like an empty denylist.
@@ -457,11 +496,20 @@ final class LHUserDefaults {
         changes.append(.root { tree ?? $0 })
     }
 
+    /// Back up the file as the next synchronize() reads it under the lock, before it writes (nothing is
+    /// written when that fails). `condition` decides against that latest content whether a backup is
+    /// needed at all. After a successful save old backups are pruned, always keeping `protecting`.
+    func backUpBeforeSaving(protecting: URL? = nil, when condition: (([String: Any]) -> Bool)? = nil) {
+        backupRequest = BackupRequest(protecting: protecting, condition: condition)
+    }
+
     private struct Snapshot {
         var values: [String: Any]
         var problem: LHPreferencesProblem?
         /// The readable target of an ignored symbolic link.
         var target: [String: Any]?
+        /// The bytes read (a symbolic link's target bytes), for a backup of exactly what was read.
+        var raw: Data?
     }
 
     private static func read(at url: URL) throws -> Snapshot {
@@ -472,25 +520,29 @@ final class LHUserDefaults {
         case .tooLarge: return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .tooLarge, targetReadable: false))
         case .symbolicLink:
             var target: [String: Any]?
+            var raw: Data?
             if case .data(let data)? = try? lhReadRegularFile(url.path, follow: true, maxBytes: max) {
-                target = try? parse(data)
+                raw = data
+                target = parse(data)
             }
             return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .symbolicLink, targetReadable: target != nil),
-                            target: target)
-        case .data(let data): return Snapshot(values: try parse(data))
+                            target: target, raw: raw)
+        case .data(let data):
+            // Unparsable or not a dictionary: the engine ignores it (loads everything), so read it as
+            // empty with a problem, like the other ignored files; only a whole replacement may write.
+            guard let values = parse(data) else {
+                return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .invalidPlist, targetReadable: false), raw: data)
+            }
+            return Snapshot(values: values, raw: data)
         }
     }
 
-    private static func parse(_ data: Data) throws -> [String: Any] {
+    /// nil when the engine would not accept the data as its configuration dictionary.
+    private static func parse(_ data: Data) -> [String: Any]? {
         // A 0-byte file is no configuration for the engine (it loads everything); read it as
         // empty so the UI matches the engine and the next save replaces it.
         if data.isEmpty { return [:] }
-        let value = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
-        guard let dictionary = value as? [String: Any] else {
-            throw NSError(domain: NSCocoaErrorDomain, code: NSPropertyListReadCorruptError,
-                          userInfo: [NSLocalizedDescriptionKey: "The libhooker preferences must contain a dictionary."])
-        }
-        return dictionary
+        return (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any]
     }
 
     // Coalesce overlapping reads. A read started before a save must not overwrite that save.
@@ -544,11 +596,13 @@ final class LHUserDefaults {
         generation &+= 1
         hasLoaded = true
         let replacing = replacesIgnoredFile
+        let backupRequest = self.backupRequest
         defer {
             pending.removeAll()
             removed.removeAll()
             changes.removeAll()
             replacesIgnoredFile = false
+            self.backupRequest = nil
         }
         do {
             let url = urlProvider() // Resolve the current bootstrap through the API on each save.
@@ -564,7 +618,7 @@ final class LHUserDefaults {
                 // Editing what the engine ignores would silently do nothing; only a whole replacement may.
                 guard replacing else {
                     throw NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError, userInfo: [NSLocalizedDescriptionKey:
-                        "libhooker ignores the preference file (a symbolic link, not a regular file, or over 4 MB) and loads every tweak. Fix it from the Home page first."])
+                        NSLocalizedString("libhooker ignores the preference file (a symbolic link, not a regular file, over 4 MB, or not a valid property list) and loads every tweak. Fix it from the Home page first.", comment: "")])
                 }
                 latest = snapshot.target ?? [:]
             }
@@ -579,19 +633,47 @@ final class LHUserDefaults {
                     latest = transform(latest)
                 }
             }
+            // Nothing changed (e.g. an edit skipped because another writer switched the mode): no rewrite.
+            if snapshot.problem == nil && LHStrict.plistEqual(latest, snapshot.values) {
+                persisted = latest
+                lastError = nil
+                return true
+            }
             let data = try PropertyListSerialization.data(fromPropertyList: latest, format: .binary, options: 0)
             guard data.count <= LHPaths.maxConfigurationBytes else {
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(EFBIG), userInfo: [NSLocalizedDescriptionKey:
-                    "The libhooker preferences would exceed \(LHPaths.maxConfigurationBytes / 1024 / 1024) MB; the engine would ignore them."])
+                    String(format: NSLocalizedString("The libhooker preferences would exceed %ld MB; the engine would ignore them.", comment: ""),
+                           LHPaths.maxConfigurationBytes / 1024 / 1024)])
+            }
+            if let request = backupRequest, request.condition?(snapshot.values) ?? true {
+                try backUp(snapshot, of: url)
             }
             try atomicWrite(data, to: url)
             persisted = latest
             problem = nil
             lastError = nil
+            if let request = backupRequest {
+                LHConfigMigration.pruneBackups(of: url, protecting: request.protecting, fileManager: fileManager)
+            }
             return true
         } catch {
             lastError = error
             return false
+        }
+    }
+
+    /// Under the lock: back up exactly the bytes just read (a symbolic link: its target's bytes, else the
+    /// link itself; an oversized file: a copy). A failure aborts the save.
+    private func backUp(_ snapshot: Snapshot, of url: URL) throws {
+        do {
+            if let raw = snapshot.raw { try LHConfigMigration.backup(raw, of: url) }
+            else { try LHConfigMigration.backup(url, fileManager: fileManager, prune: false) }
+        } catch {
+            let underlying = error as NSError
+            throw NSError(domain: underlying.domain, code: underlying.code, userInfo: [
+                NSLocalizedDescriptionKey: NSLocalizedString("The backup could not be created, so nothing was changed.", comment: "")
+                    + " " + underlying.localizedDescription,
+                NSUnderlyingErrorKey: underlying])
         }
     }
 
@@ -624,7 +706,8 @@ final class LHUserDefaults {
 
 /// Advisory lock shared by every writer of the libhooker preferences (Configurator, CocoaReborn).
 /// Writes replace the plist by rename, so the lock lives on a separate, stable file:
-/// `<plist path>.lock` next to it. Waits up to about 3 s, then fails the save rather than race.
+/// `<plist path>.lock` next to it. Holders keep it for a few milliseconds, so this waits at most about
+/// 0.5 s (on the main thread), then fails the save rather than race; the caller reverts the edit.
 final class LHPreferencesLock {
     private var fd: Int32
 
@@ -633,18 +716,25 @@ final class LHPreferencesLock {
         try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
                                         attributes: [.posixPermissions: 0o755])
         let lockPath = url.path + ".lock"
-        fd = open(lockPath, O_RDONLY | O_CREAT | O_CLOEXEC, 0o644)
+        // Never through a symbolic link (a planted link must not create or lock a file elsewhere). Mode
+        // 0644 lets the mobile-user writer open a root-created lock read-only, which is enough for flock.
+        fd = open(lockPath, O_RDONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o644)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: nil) }
-        // Keep the lock file openable by the mobile-user writer when root creates it.
-        if geteuid() == 0 { _ = fchown(fd, 501, 501) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), info.st_nlink == 1 else {
+            close(fd)
+            fd = -1
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EPERM), userInfo: [NSLocalizedDescriptionKey:
+                NSLocalizedString("The libhooker preferences lock file is not a regular file.", comment: "")])
+        }
         var attempts = 0
         while flock(fd, LOCK_EX | LOCK_NB) != 0 {
             let code = errno
-            guard code == EWOULDBLOCK || code == EINTR, attempts < 300 else {
+            guard code == EWOULDBLOCK || code == EINTR, attempts < 50 else {
                 close(fd)
                 fd = -1
                 throw NSError(domain: NSPOSIXErrorDomain, code: Int(code == EWOULDBLOCK ? EBUSY : code), userInfo: [
-                    NSLocalizedDescriptionKey: "Another app is saving the libhooker preferences. Try again."])
+                    NSLocalizedDescriptionKey: NSLocalizedString("Another app is saving the libhooker preferences. Your change was not saved; try again.", comment: "")])
             }
             attempts += 1
             usleep(10_000)

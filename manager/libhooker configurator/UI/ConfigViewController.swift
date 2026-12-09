@@ -327,8 +327,14 @@ class ConfigViewController: UITableViewController {
                     LHProcessConfiguration.setting(nil, in: $0, bundle: service.bundle, path: service.path)
                 }
             }
+            let saved = defaults.synchronize()
+            if !saved { self.showPreferenceError() }
+            if saved, defaults.mode != self.mode {
+                // 文件已被切换到另一种模式：这次修改没有写入（同 save()）。
+                self.navigationController?.popToRootViewController(animated: true)
+                return
+            }
             Haptics.warning()
-            if !defaults.synchronize() { self.showPreferenceError() }
             self.applySnapshot()
             self.applyStateInPlace()   // 1.5.8：开关/分区带动画过渡，不整表硬切
         })

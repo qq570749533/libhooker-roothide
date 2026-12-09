@@ -361,7 +361,8 @@ class LaunchServiceListView: BaseTableViewController {
         let unprotected = targets.filter { !LHConfigMigration.protectedBundles.contains($0.bundle) }
         let alert: LHAlertController
         if allowlist {
-            let toAllow = targets.filter { !summary.isEnabled($0) }
+            // 跟随宿主的扩展由宿主决定，批量允许不动它们（LHConfigMigration.bulk 同样跳过）。
+            let toAllow = targets.filter { !summary.follows($0) && !summary.isEnabled($0) }
             let toRemove = unprotected.filter { summary.isEnabled($0) }
             alert = LHAlertController(title: String(localizationKey: "Batch"),
                                       message: String(format: String(localizationKey: "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results."),
@@ -412,8 +413,10 @@ class LaunchServiceListView: BaseTableViewController {
         guard defaults.canWrite else { return }
         let keys = services.map { LHProcessKey(bundle: $0.bundle, path: $0.path) }
         defaults.updateActiveConfigs(in: mode, LHConfigMigration.bulk(edit, keys, mode: mode, protecting: protecting))
-        Haptics.warning()
-        if !defaults.synchronize() { showPreferenceError() }
+        let saved = defaults.synchronize()
+        if !saved { showPreferenceError() }
+        else if defaults.mode != mode { showModeChangedAlert() }   // 模式已在别处切换：什么也没写
+        else { Haptics.warning() }
         UIView.transition(with: tableView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction],
                           animations: { self.updateSearchResults(for: self.searchController) })
     }
@@ -432,21 +435,24 @@ class LaunchServiceListView: BaseTableViewController {
                             trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let service = self.service(at: indexPath)
         guard LHUserDefaults.standard.canWrite else { return nil }   // 设置读完之前不允许写
-        if allowlist && !isOrphan(service) {
+        // 跟随宿主且未生效的扩展由宿主决定：不提供「允许」（会丢掉跟随关系），到详情页里改。
+        if allowlist && !isOrphan(service) && (summary.isAllowed(service) || !summary.follows(service)) {
             let allowed = summary.isAllowed(service)
             let title = String(localizationKey: allowed ? "Remove" : "Allow")
             let action = UIContextualAction(style: allowed ? .destructive : .normal, title: title) { [weak self] _, _, done in
                 guard let self = self else { done(false); return }
                 let defaults = LHUserDefaults.standard
-                // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入），
+                // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入；带自选插件等字段时保留为 enableTweaks: false），
                 // 仍有启用的路径记录时改写一条屏蔽记录盖住它。在锁内按最新文件决定；单个操作不受保护名单限制。
                 let key = [LHProcessKey(bundle: service.bundle, path: service.path)]
                 defaults.updateActiveConfigs(in: .allow, LHConfigMigration.bulk(allowed ? .remove : .allow, key,
                                                                                 mode: .allow, protecting: false))
                 let saved = defaults.synchronize()
-                Haptics.selection()
+                let skipped = saved && defaults.mode != .allow   // 模式已在别处切换：什么也没写
                 if !saved { self.showPreferenceError() }
-                done(saved)
+                else if skipped { self.showModeChangedAlert() }
+                else { Haptics.selection() }
+                done(saved && !skipped)
                 self.updateSearchResults(for: self.searchController)
             }
             if !allowed { action.backgroundColor = .lhAccent }

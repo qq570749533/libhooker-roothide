@@ -101,7 +101,7 @@ final class AppExtensionListView: BaseTableViewController {
                                                       extensions.count, host.name),
                                       preferredStyle: .alert)
         alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .default) { [weak self] _ in
-            self?.apply { LHProcessConfiguration.followRecord(host: $0.hostBundle) }
+            self?.apply(follow: true)
         })
         alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
@@ -115,19 +115,37 @@ final class AppExtensionListView: BaseTableViewController {
                                         : "Remove the records of all extensions of this app. They will use the default configuration."),
                                       preferredStyle: .alert)
         alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
-            self?.apply { _ in nil }
+            self?.apply(follow: false)
         })
         alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
-    /// 批量写入：逐个排队，最后一次 synchronize()（一次原子写）。
-    private func apply(_ record: (AppExtensionInfo) -> [String: Any]?) {
+    /// 批量写入：一次排队、一次 synchronize()（一次原子写），与其它路径一样在锁内对最新文件、按这一页的模式改；
+    /// 模式已在别处切换时跳过。移出白名单与单个「移出」相同（仍有启用的路径记录时写屏蔽记录盖住）。
+    private func apply(follow: Bool) {
         let defaults = LHUserDefaults.standard
         guard defaults.canWrite else { return }
-        for info in extensions { defaults.setProcessConfiguration(record(info), bundle: info.bundle, path: info.path) }
-        Haptics.warning()
-        if !defaults.synchronize() { showPreferenceError() }
+        let mode = summary.mode
+        let targets = extensions
+        defaults.updateActiveConfigs(in: mode) { configs in
+            var configs = configs
+            for info in targets where !info.bundle.isEmpty || !info.path.isEmpty {
+                if follow {
+                    configs = LHProcessConfiguration.setting(LHProcessConfiguration.followRecord(host: info.hostBundle),
+                                                             in: configs, bundle: info.bundle, path: info.path)
+                } else if mode == .allow {
+                    configs = LHProcessConfiguration.removingFromAllowlist(configs, bundle: info.bundle, path: info.path)
+                } else {
+                    configs = LHProcessConfiguration.setting(nil, in: configs, bundle: info.bundle, path: info.path)
+                }
+            }
+            return configs
+        }
+        let saved = defaults.synchronize()
+        if !saved { showPreferenceError() }
+        else if defaults.mode != mode { showModeChangedAlert() }
+        else { Haptics.warning() }
         summary = ConfigSummary.Snapshot()
         UIView.transition(with: tableView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction],
                           animations: { self.tableView.reloadData() })
