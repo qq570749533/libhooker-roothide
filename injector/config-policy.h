@@ -44,14 +44,16 @@ extern "C" {
  * from id. The selected record is then bundles[host] as a whole; when that is
  * missing or not a dictionary, default is used (path records are not consulted).
  * The host record's own inheritBundle is never followed. All other fields of a
- * following record are ignored. A non-string, empty or self-referencing
- * inheritBundle leaves the record an ordinary record. inheritBundle is never
+ * following record are ignored. The Configurator also writes enableTweaks: false into a
+ * following record, so loaders without inheritBundle block the extension instead of
+ * loading everything. A non-string, empty or self-referencing inheritBundle leaves the record an ordinary record. inheritBundle is never
  * read from paths or default records.
  * The caller supplies an already normalized logical path (including any jbroot
  * or /rootfs removal); this module never normalizes or folds case in a path.
  *
  * Selected record fields:
- *   enableTweaks: CFBoolean, default true
+ *   enableTweaks: CFBoolean, default true (missing key). A present non-boolean value is the
+ *     default in denylist mode but disables the process in allowlist mode (fails closed).
  *   customConfig: CFBoolean, default false (original Filter behavior)
  *   allowDeny: integer CFNumber 0 = Allow, 1 = Deny; default 1
  *   tweakConfigs: { "Filename.dylib": CFBoolean, ... }
@@ -61,7 +63,7 @@ extern "C" {
  * is unselected, as is a false value. An empty Allow dictionary permits none.
  *
  * Booleans and numbers are never coerced into each other. Malformed fields use
- * their field defaults. A missing or malformed tweakConfigs dictionary disables
+ * their field defaults (except enableTweaks in allowlist mode, see above). A missing or malformed tweakConfigs dictionary disables
  * only the per-tweak restriction; valid global/process disables still apply.
  * List keys must be nonempty basenames ending exactly in .dylib, with a nonempty
  * stem, no slash, backslash, or embedded NUL, and values must be CFBoolean. One

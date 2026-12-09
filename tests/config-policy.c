@@ -467,6 +467,10 @@ static void test_extension_records(void) {
     CFMutableDictionaryRef hostList = custom_list(hostRecord, 1);
     CFDictionarySetValue(hostList, CFSTR("Alpha.dylib"), kCFBooleanTrue);
     expect(value.preferences, widget, widgetPath, true, false, true, true);
+    /* enableTweaks: false in a following record (for old loaders) is ignored as well. */
+    CFDictionarySetValue(own, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, true, false, true, true);
+    CFDictionaryRemoveValue(own, CFSTR("enableTweaks"));
 
     /* Host record removed: fall back to default, never to the follower's fields or paths. */
     CFDictionaryRemoveValue(value.bundles, host);
@@ -565,6 +569,23 @@ static void test_allowlist_mode(void) {
     expect(value.preferences, CFSTR("com.example.app.widget"), NULL, false, false, false, false);
     CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.app"));
     CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.other"));
+    /* A follower's own enableTweaks: false (written for old loaders) is ignored. */
+    CFMutableDictionaryRef host = child_dictionary(value.bundles, CFSTR("com.example.app"));
+    CFDictionarySetValue(widget, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, CFSTR("com.example.app.widget"), NULL, true, true, true, true);
+    CFDictionaryRemoveValue(widget, CFSTR("enableTweaks"));
+    /* A wrongly typed enableTweaks fails closed in allowlist mode (missing stays allowed). */
+    int one = 1;
+    CFNumberRef numeric = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &one);
+    CHECK(numeric != NULL);
+    CFTypeRef malformed[] = {numeric, CFSTR("true"), kCFNull};
+    for (size_t index = 0; index < sizeof(malformed) / sizeof(malformed[0]); index++) {
+        CFDictionarySetValue(host, CFSTR("enableTweaks"), malformed[index]);
+        expect(value.preferences, CFSTR("com.example.app"), NULL, false, false, false, false);
+        expect(value.preferences, CFSTR("com.example.app.widget"), NULL, false, false, false, false);
+    }
+    CFRelease(numeric);
+    CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.app"));
     /* Global and WebContent gates still win over an allowed record. */
     CFMutableDictionaryRef web = child_dictionary(value.bundles, CFSTR("com.apple.WebKit.WebContent"));
     CFDictionarySetValue(web, CFSTR("enableTweaks"), kCFBooleanTrue);

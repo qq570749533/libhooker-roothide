@@ -60,6 +60,16 @@ static CFDictionaryRef select_record(CFDictionaryRef preferences,
     return record ? record : fallback;
 }
 
+/* enableTweaks: a missing key is the field default (true). A present non-boolean value keeps the
+ * default in the denylist (original behavior) but fails closed in allowlist mode, so a stray
+ * integer or string can never add a process to the allowlist. */
+static bool record_enabled(CFDictionaryRef record, bool allowlist) {
+    CFTypeRef value = field(record, CFSTR("enableTweaks"));
+    if (!value) return true;
+    if (CFGetTypeID(value) == CFBooleanGetTypeID()) return CFBooleanGetValue((CFBooleanRef)value);
+    return !allowlist;
+}
+
 static bool is_web_content(CFStringRef bundleIdentifier, CFStringRef executablePath) {
     if (bundleIdentifier && CFEqual(bundleIdentifier, CFSTR("com.apple.WebKit.WebContent")))
         return true;
@@ -115,7 +125,7 @@ LHConfigPolicy LHConfigPolicyCreate(CFDictionaryRef preferences,
     policy._processEnabled = boolean_field(preferences, CFSTR("tweaksEnabled"), true) &&
         (boolean_field(preferences, CFSTR("webProcessTweaks"), true) ||
             !is_web_content(bundleIdentifier, executablePath)) &&
-        (record ? boolean_field(record, CFSTR("enableTweaks"), true) : !allowlist);
+        (record ? record_enabled(record, allowlist) : !allowlist);
     if (!policy._processEnabled || !boolean_field(record, CFSTR("customConfig"), false)) return policy;
 
     CFDictionaryRef list = as_dictionary(field(record, CFSTR("tweakConfigs")));
