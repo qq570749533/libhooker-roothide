@@ -44,18 +44,12 @@ enum LHGPUFallback {
     private static var context: CIContext?
 
     static func installIfNeeded() {
-        let device = MTLCreateSystemDefaultDevice()
-        NSLog("LHC Metal device: %@", device?.name ?? "nil")
-        guard device == nil else { return }
+        guard MTLCreateSystemDefaultDevice() == nil else { return }
         guard let cls = objc_getClass("CUIShapeEffectStack") as? AnyClass,
-              let method = class_getClassMethod(cls, NSSelectorFromString("sharedCIContext")) else {
-            NSLog("LHC: no Metal device, CUIShapeEffectStack.sharedCIContext not found; fallback skipped")
-            return
-        }
+              let method = class_getClassMethod(cls, NSSelectorFromString("sharedCIContext")) else { return }
         let ctx = CIContext(options: [.useSoftwareRenderer: true])
         context = ctx
         let block: @convention(block) (AnyObject) -> CIContext = { _ in ctx }
         method_setImplementation(method, imp_implementationWithBlock(block))
-        NSLog("LHC: no Metal device, CoreUI CIContext now uses the software renderer")
     }
 }
