@@ -217,7 +217,8 @@ class LaunchServiceListView: BaseTableViewController {
         cell.textLabel?.text = service.listName
         cell.detailTextLabel?.text = orphan ? nil : (service.bundle.isEmpty ? service.path : service.bundle)
         cell.textLabel?.textColor = ThemeManager.labelColour
-        cell.detailTextLabel?.textColor = .lhSecondaryLabel
+        // 1.6.0 白名单：已装插件会 hook、但还没被允许注入的进程，包名用紫色标出（不再整行高亮背景）；允许后恢复灰色。
+        cell.detailTextLabel?.textColor = needsAllowHint(service) ? .lhAccent : .lhSecondaryLabel
         cell.textLabel?.font = LH.Font.rowTitle
         cell.detailTextLabel?.font = LH.Font.subtitle
         cell.textLabel?.lhAdjustsFontForContentSize()
@@ -326,24 +327,11 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
-        // 1.6.0 白名单：已装插件会 hook、但还没被允许注入的进程整行淡紫高亮（在「全部」里也已排到最前）；允许后取消高亮。
-        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), tweakTargets.isTargeted(service(at: indexPath)),
-           !summary.isEnabled(service(at: indexPath)) {
-            cell.backgroundView?.backgroundColor = Self.allowedRowColor
-        }
     }
 
-    @available(iOS 13.0, *)
-    private static let allowedRowColor = UIColor { trait in
-        func rgba(_ color: UIColor) -> (CGFloat, CGFloat, CGFloat) {
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            color.resolvedColor(with: trait).getRed(&r, green: &g, blue: &b, alpha: &a)
-            return (r, g, b)
-        }
-        let base = rgba(.secondarySystemGroupedBackground), tint = rgba(.lhAccent)
-        let k: CGFloat = trait.userInterfaceStyle == .dark ? 0.22 : 0.10
-        return UIColor(red: base.0 + (tint.0 - base.0) * k, green: base.1 + (tint.1 - base.1) * k,
-                       blue: base.2 + (tint.2 - base.2) * k, alpha: 1)
+    /// 白名单下提示「该允许」的行：已装插件会 hook、但按引擎规则还没被允许注入。
+    private func needsAllowHint(_ service: LaunchService) -> Bool {
+        allowlist && !isOrphan(service) && tweakTargets.isTargeted(service) && !summary.isEnabled(service)
     }
 
 
