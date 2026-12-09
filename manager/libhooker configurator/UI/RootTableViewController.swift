@@ -683,9 +683,17 @@ extension RootTableViewController {
     /// 左右上角按钮的颜色带上 barButtonAlpha（UIBarButtonItem 没有 alpha，用 tintColor 的透明度）。
     fileprivate func applyBarButtonTint() {
         let alpha = barButtonAlpha
-        modeItem?.tintColor = (needsRepair ? UIColor.systemOrange : UIColor.lhAccent).withAlphaComponent(alpha)
+        // 动态色显式按 trait 解析后再加透明度，深浅色切换时不会停在旧颜色。
+        func faded(_ base: UIColor) -> UIColor {
+            guard alpha < 1 else { return base }
+            if #available(iOS 13.0, *) {
+                return UIColor { base.resolvedColor(with: $0).withAlphaComponent(alpha) }
+            }
+            return base.withAlphaComponent(alpha)
+        }
+        modeItem?.tintColor = faded(needsRepair ? UIColor.systemOrange : UIColor.lhAccent)
         if #available(iOS 13.0, *), creditsItem?.image != nil {
-            creditsItem?.tintColor = UIColor.lhAccent.withAlphaComponent(alpha)
+            creditsItem?.tintColor = faded(UIColor.lhAccent)
         }
     }
 
