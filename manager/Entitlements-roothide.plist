@@ -8,5 +8,9 @@
     <true/>
     <key>com.apple.private.skip-library-validation</key>
     <true/>
+    <key>com.apple.security.iokit-user-client-class</key>
+    <array>
+        <string>IOUserClient</string>
+    </array>
 </dict>
 </plist>

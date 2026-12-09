@@ -1109,7 +1109,7 @@ class GradientView: UIView {
 
 final class ToggleTile: UIView, UIGestureRecognizerDelegate {
     private let key: String
-    private let toggle = LHSwitch()
+    private let toggle = UISwitch()
     private let spokenTitle: String
     var onError: (() -> Void)?
 
