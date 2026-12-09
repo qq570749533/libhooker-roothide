@@ -317,12 +317,11 @@ class RootTableViewController: BaseTableViewController {
 
     #if !LHC_ROOTHIDE
     @objc private func showAlert(_ sender: Any) {
-        let alert = UIAlertController(title: String(localizationKey: "Apply Changes"), message: nil, preferredStyle: .actionSheet)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Respring"), style: .default) { _ in respring() })
-        alert.addAction(UIAlertAction(title: userspaceRebootSupported() ? String(localizationKey: "Reboot Userspace") : String(localizationKey: "ldRestart"),
+        let alert = LHAlertController(title: String(localizationKey: "Apply Changes"), message: nil, preferredStyle: .actionSheet)
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Respring"), style: .default) { _ in respring() })
+        alert.addAction(LHAlertAction(title: userspaceRebootSupported() ? String(localizationKey: "Reboot Userspace") : String(localizationKey: "ldRestart"),
                                       style: .destructive) { _ in userspaceReboot() })
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        alert.popoverPresentationController?.barButtonItem = sender as? UIBarButtonItem
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
     #endif
@@ -560,12 +559,12 @@ class RootTableViewController: BaseTableViewController {
                 #endif
                 break
             case .reset:
-                let alert = UIAlertController(title: String(localizationKey: "Reset Configuration"),
+                let alert = LHAlertController(title: String(localizationKey: "Reset Configuration"),
                                               message: String(localizationKey: LHUserDefaults.standard.mode == .allow
                                                 ? "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed."
                                                 : "Tweak configurations for all processes will be reset"),
                                               preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
+                alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
                     Haptics.warning()
                     #if LHC_ROOTHIDE
                     // 只重置当前模式；白名单下保留屏蔽的 default，另一种模式的配置不动。
@@ -584,7 +583,7 @@ class RootTableViewController: BaseTableViewController {
                         self.showPreferenceError()
                     }
                 })
-                alert.addAction(UIAlertAction(title: String(localizationKey: "No"), style: .cancel))
+                alert.addAction(LHAlertAction(title: String(localizationKey: "No"), style: .cancel))
                 present(alert, animated: true)
             default: break
             }
@@ -641,46 +640,45 @@ extension RootTableViewController {
         let state = current == .allow
             ? String(format: String(localizationKey: "Only the %d processes you allowed load tweaks"), LHConfigMigration.allowedCount(configs))
             : String(localizationKey: "Processes without their own rule follow the default rule")
-        let sheet: UIAlertController
+        let sheet: LHAlertController
         if current == .deny {
-            sheet = UIAlertController(title: String(localizationKey: "Denylist Mode"),
+            sheet = LHAlertController(title: String(localizationKey: "Denylist Mode"),
                                       message: state + "\n\n" + String(localizationKey: "Switch to Allowlist Mode") + "：" +
                                         String(localizationKey: "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back."),
                                       preferredStyle: .actionSheet)
             if let stash = stash {
                 let count = LHConfigMigration.allowedCount(LHConfigMigration.enforcingAllowDefault(stash))
-                sheet.addAction(UIAlertAction(title: String(format: String(localizationKey: "Restore the Last %d Allowed"), count), style: .default) { [weak self] _ in
+                sheet.addAction(LHAlertAction(title: String(format: String(localizationKey: "Restore the Last %d Allowed"), count), style: .default) { [weak self] _ in
                     self?.performModeSwitch(to: .allow, seed: .keep)
                 })
-                sheet.addAction(UIAlertAction(title: String(localizationKey: "Regenerate…"), style: .default) { [weak self] _ in
+                sheet.addAction(LHAlertAction(title: String(localizationKey: "Regenerate…"), style: .default) { [weak self] _ in
                     self?.presentAllowlistSetup(hasStash: true)
                 })
             } else {
-                sheet.addAction(UIAlertAction(title: String(localizationKey: "Generate from Current Configuration"), style: .default) { [weak self] _ in
+                sheet.addAction(LHAlertAction(title: String(localizationKey: "Generate from Current Configuration"), style: .default) { [weak self] _ in
                     self?.presentAllowlistSetup(hasStash: false, convert: true)
                 })
-                sheet.addAction(UIAlertAction(title: String(localizationKey: "Empty Allowlist (Recommended Only)"), style: .default) { [weak self] _ in
+                sheet.addAction(LHAlertAction(title: String(localizationKey: "Empty Allowlist (Recommended Only)"), style: .default) { [weak self] _ in
                     self?.presentAllowlistSetup(hasStash: false, convert: false)
                 })
             }
         } else {
             let emptyDeny = (stash ?? [:]).isEmpty
-            sheet = UIAlertController(title: String(localizationKey: "Allowlist Mode"),
+            sheet = LHAlertController(title: String(localizationKey: "Allowlist Mode"),
                                       message: state + "\n\n" + String(localizationKey: emptyDeny
                                         ? "There is no saved denylist configuration. Every process without a rule will load tweaks again."
                                         : "Your previous denylist configuration will be restored. The allowlist is kept for next time."),
                                       preferredStyle: .actionSheet)
             if needsRepair {
-                sheet.addAction(UIAlertAction(title: String(localizationKey: "Repair Allowlist"), style: .default) { [weak self] _ in
+                sheet.addAction(LHAlertAction(title: String(localizationKey: "Repair Allowlist"), style: .default) { [weak self] _ in
                     self?.offerRepair()
                 })
             }
-            sheet.addAction(UIAlertAction(title: String(localizationKey: "Switch to Denylist Mode"), style: .destructive) { [weak self] _ in
+            sheet.addAction(LHAlertAction(title: String(localizationKey: "Switch to Denylist Mode"), style: .destructive) { [weak self] _ in
                 self?.performModeSwitch(to: .deny, seed: .keep)
             })
         }
-        sheet.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        sheet.popoverPresentationController?.barButtonItem = sender
+        sheet.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(sheet, animated: true)
     }
 
@@ -701,10 +699,10 @@ extension RootTableViewController {
         let defaults = LHUserDefaults.standard
         if case .keep = seed {} else if let stash = defaults.dictionary(forKey: LHConfigMode.stashKey), !stash.isEmpty {
             do { try LHConfigMigration.backup(LHPaths.preferencesURL()) } catch {
-                let alert = UIAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
+                let alert = LHAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
                                               message: String(localizationKey: "The backup could not be created, so nothing was changed.") + "\n\n" + error.localizedDescription,
                                               preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+                alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
                 present(alert, animated: true)
                 return
             }
@@ -719,11 +717,11 @@ extension RootTableViewController {
         tableView.reloadData()
         guard saved else { showPreferenceError(); return }
         // 切换后提示重启用户空间；确认即重启（运行中的进程要重启后才按新模式注入）。
-        let alert = UIAlertController(title: String(localizationKey: target == .allow ? "Allowlist Mode On" : "Denylist Mode On"),
+        let alert = LHAlertController(title: String(localizationKey: target == .allow ? "Allowlist Mode On" : "Denylist Mode On"),
                                       message: String(localizationKey: "Reboot userspace to apply the new mode to every process. Running processes keep their current tweaks until then."),
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Later"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Reboot Userspace"), style: .destructive) { [weak self] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Later"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Reboot Userspace"), style: .destructive) { [weak self] _ in
             self?.rebootUserspace()
         })
         alert.preferredAction = alert.actions.last
@@ -736,28 +734,28 @@ extension RootTableViewController {
             guard code != 0 else { return }   // 成功时 launchctl 不会返回到这里之前就已开始重启
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
-                let alert = UIAlertController(title: String(localizationKey: "Could Not Reboot Userspace"),
+                let alert = LHAlertController(title: String(localizationKey: "Could Not Reboot Userspace"),
                                               message: String(localizationKey: "Reboot userspace from your jailbreak app instead.") + "\n\n" +
                                                 (String(validatingUTF8: strerror(code)) ?? "\(code)"),
                                               preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+                alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
                 self.present(alert, animated: true)
             }
         }
     }
 
     fileprivate func offerRepair() {
-        let alert = UIAlertController(title: String(localizationKey: "Repair Allowlist"),
+        let alert = LHAlertController(title: String(localizationKey: "Repair Allowlist"),
                                       message: String(localizationKey: "The default rule must block tweaks in allowlist mode. Restore it now?"),
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Repair"), style: .default) { [weak self] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Repair"), style: .default) { [weak self] _ in
             let defaults = LHUserDefaults.standard
             defaults.update(LHConfigMigration.repairingAllowDefault())
             if !defaults.synchronize() { self?.showPreferenceError() }
             self?.updateModeItem()
             self?.tableView.reloadData()
         })
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
@@ -765,14 +763,14 @@ extension RootTableViewController {
         let url = LHPaths.preferencesURL()
         let backups = LHConfigMigration.backups(of: url)
         guard !backups.isEmpty else {
-            let alert = UIAlertController(title: String(localizationKey: "Restore Backup"),
+            let alert = LHAlertController(title: String(localizationKey: "Restore Backup"),
                                           message: String(localizationKey: "No backups yet. A backup is made automatically before a mode switch replaces a saved configuration."),
                                           preferredStyle: .alert)
-            alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+            alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
             present(alert, animated: true)
             return
         }
-        let sheet = UIAlertController(title: String(localizationKey: "Restore Backup"),
+        let sheet = LHAlertController(title: String(localizationKey: "Restore Backup"),
                                       message: String(localizationKey: "Replaces the whole libhooker configuration, both modes included."),
                                       preferredStyle: .actionSheet)
         let parser = DateFormatter()
@@ -788,7 +786,7 @@ extension RootTableViewController {
             if let tree = try? LHConfigMigration.readBackup(backup) {
                 title += " · " + String(localizationKey: LHConfigMode.current(in: tree) == .allow ? "Allowlist Mode" : "Denylist Mode")
             }
-            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+            sheet.addAction(LHAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self = self else { return }
                 let defaults = LHUserDefaults.standard
                 do {
@@ -805,9 +803,7 @@ extension RootTableViewController {
                 self.tableView.reloadData()
             })
         }
-        sheet.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        sheet.popoverPresentationController?.sourceView = cell ?? view
-        sheet.popoverPresentationController?.sourceRect = cell?.bounds ?? view.bounds
+        sheet.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(sheet, animated: true)
     }
 }
@@ -823,10 +819,10 @@ extension UITableView.Style {
 extension UIViewController {
     func showPreferenceError() {
         let detail = LHUserDefaults.standard.lastError?.localizedDescription ?? String(localizationKey: "Unknown error")
-        let alert = UIAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
+        let alert = LHAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
                                       message: String(localizationKey: "Settings could not be read or saved. Check the preference file's permissions or contents, then try again. Failed edits are reverted.") + "\n\n" + detail,
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
         present(alert, animated: true)
     }
 }
@@ -1973,5 +1969,242 @@ final class CreditRow: UIControl {
 
     @objc private func openLink() {
         if #available(iOS 10.0, *) { UIApplication.shared.open(url, options: [:], completionHandler: nil) }
+    }
+}
+
+// MARK: - 1.6.0 自定义弹窗
+
+/// 1.6.0：替代 UIAlertController，与作者弹窗同一套外观（半透明遮罩、18pt 圆角卡片、胶囊按钮、弹簧动画）。
+/// 接口与 UIAlertController 相同（title/message/preferredStyle、addAction、actions、preferredAction），
+/// 两种样式都显示为居中卡片；按钮在动作执行前先收起弹窗，所以 handler 里可以接着弹下一个。
+final class LHAlertAction {
+    enum Style { case `default`, cancel, destructive }
+    let title: String
+    let style: Style
+    fileprivate let handler: ((LHAlertAction) -> Void)?
+
+    init(title: String?, style: Style, handler: ((LHAlertAction) -> Void)? = nil) {
+        self.title = title ?? ""
+        self.style = style
+        self.handler = handler
+    }
+}
+
+final class LHAlertController: UIViewController {
+    enum Style { case alert, actionSheet }
+
+    private let titleText: String?
+    private let messageText: String?
+    private let style: Style
+    private(set) var actions: [LHAlertAction] = []
+    var preferredAction: LHAlertAction?
+
+    private let dimView = UIView()
+    private let card = UIView()
+    private var dismissing = false
+
+    init(title: String?, message: String?, preferredStyle: Style) {
+        titleText = title
+        messageText = message
+        style = preferredStyle
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        modalTransitionStyle = .crossDissolve
+        modalPresentationCapturesStatusBarAppearance = false
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func addAction(_ action: LHAlertAction) { actions.append(action) }
+
+    private static var cardColor: UIColor {
+        if #available(iOS 13.0, *) { return .secondarySystemGroupedBackground }
+        return .white
+    }
+    private static var neutralColor: UIColor {
+        if #available(iOS 13.0, *) { return .tertiarySystemFill }
+        return UIColor(white: 0.93, alpha: 1)
+    }
+    private static var dangerColor: UIColor {
+        if #available(iOS 13.0, *) { return .systemRed }
+        return .red
+    }
+
+    private func makeButton(_ action: LHAlertAction) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.setTitle(action.title, for: .normal)
+        button.titleLabel?.font = LHFont.scaled(17, action.style == .cancel ? .regular : .semibold)
+        button.titleLabel?.lhAdjustsFontForContentSize()
+        button.titleLabel?.numberOfLines = 0
+        button.titleLabel?.textAlignment = .center
+        button.contentEdgeInsets = UIEdgeInsets(top: 10, left: 16, bottom: 10, right: 16)
+        button.layer.cornerRadius = LH.Size.button / 2
+        if #available(iOS 13.0, *) { button.layer.cornerCurve = .continuous }
+        let filled = action === preferredAction
+        let tint: UIColor = action.style == .destructive ? Self.dangerColor : .lhAccent
+        let text: UIColor
+        switch action.style {
+        case .cancel:
+            button.backgroundColor = Self.neutralColor
+            text = ThemeManager.labelColour
+        case .default, .destructive:
+            button.backgroundColor = filled ? tint : tint.withAlphaComponent(LH.Chip.backgroundAlpha)
+            text = filled ? .white : (action.style == .destructive ? LH.Color.dangerText : tint)
+        }
+        button.setTitleColor(text, for: .normal)
+        button.setTitleColor(text.withAlphaComponent(0.6), for: .highlighted)
+        button.heightAnchor.constraint(greaterThanOrEqualToConstant: LH.Size.button).isActive = true
+        button.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
+        button.tag = actions.firstIndex { $0 === action } ?? 0
+        return button
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+        dimView.backgroundColor = UIColor.black.withAlphaComponent(0.4)
+        dimView.alpha = 0
+        dimView.isAccessibilityElement = false
+        dimView.translatesAutoresizingMaskIntoConstraints = false
+        dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dimTapped)))
+        view.addSubview(dimView)
+
+        card.backgroundColor = Self.cardColor
+        card.layer.cornerRadius = LH.Radius.card
+        if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = 0.18
+        card.layer.shadowRadius = 24
+        card.layer.shadowOffset = CGSize(width: 0, height: 8)
+        card.translatesAutoresizingMaskIntoConstraints = false
+        card.accessibilityViewIsModal = true
+        view.addSubview(card)
+
+        var texts: [UIView] = []
+        if let titleText, !titleText.isEmpty {
+            let label = UILabel()
+            label.text = titleText
+            label.font = LHFont.scaled(17, .semibold, style: .headline)
+            label.textColor = ThemeManager.labelColour
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.lhAdjustsFontForContentSize()
+            label.accessibilityTraits = .header
+            texts.append(label)
+        }
+        if let messageText, !messageText.isEmpty {
+            let label = UILabel()
+            label.text = messageText
+            label.font = LHFont.scaled(14, .regular, style: .subheadline)
+            label.textColor = .lhSecondaryLabel
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            label.lhAdjustsFontForContentSize()
+            texts.append(label)
+        }
+        let content = UIStackView(arrangedSubviews: texts)
+        content.axis = .vertical
+        content.spacing = 8
+        content.translatesAutoresizingMaskIntoConstraints = false
+        let scroll = UIScrollView()
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.alwaysBounceVertical = false
+        scroll.addSubview(content)
+        card.addSubview(scroll)
+
+        // 取消放在最后；提示框只有两个按钮时左右并排（取消在左），其余竖排。
+        if actions.isEmpty { addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .cancel)) }
+        let cancels = actions.filter { $0.style == .cancel }, others = actions.filter { $0.style != .cancel }
+        let horizontal = style == .alert && actions.count == 2
+        let buttons = (horizontal ? cancels + others : others + cancels).map(makeButton)
+        let buttonStack = UIStackView(arrangedSubviews: buttons)
+        buttonStack.axis = horizontal ? .horizontal : .vertical
+        buttonStack.distribution = horizontal ? .fillEqually : .fill
+        buttonStack.spacing = horizontal ? 12 : 10
+        buttonStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(buttonStack)
+
+        let fitHeight = scroll.heightAnchor.constraint(equalTo: content.heightAnchor)
+        fitHeight.priority = .defaultHigh
+        let preferredWidth = card.widthAnchor.constraint(equalToConstant: 320)
+        preferredWidth.priority = .defaultHigh
+        let guide: UILayoutGuide
+        if #available(iOS 11.0, *) { guide = view.safeAreaLayoutGuide } else { guide = view.layoutMarginsGuide }
+        let textGap: CGFloat = texts.isEmpty ? 0 : 20
+        NSLayoutConstraint.activate([
+            dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimView.topAnchor.constraint(equalTo: view.topAnchor),
+            dimView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
+            card.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            card.centerYAnchor.constraint(equalTo: guide.centerYAnchor),
+            card.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -48),
+            preferredWidth,
+            card.heightAnchor.constraint(lessThanOrEqualTo: guide.heightAnchor, constant: -48),
+
+            scroll.topAnchor.constraint(equalTo: card.topAnchor, constant: texts.isEmpty ? 0 : 24),
+            scroll.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
+            scroll.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
+            fitHeight,
+            content.topAnchor.constraint(equalTo: scroll.topAnchor),
+            content.bottomAnchor.constraint(equalTo: scroll.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: scroll.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
+            content.widthAnchor.constraint(equalTo: scroll.widthAnchor),
+
+            buttonStack.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: textGap),
+            buttonStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+            buttonStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+            buttonStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
+        ])
+        card.alpha = 0
+        card.transform = CGAffineTransform(scaleX: 0.92, y: 0.92)
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        UIView.animate(withDuration: 0.2) { self.dimView.alpha = 1 }
+        UIView.animate(withDuration: 0.45, delay: 0, usingSpringWithDamping: 0.82, initialSpringVelocity: 0,
+                       options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.card.alpha = 1
+            self.card.transform = .identity
+        }, completion: nil)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        UIAccessibility.post(notification: .screenChanged, argument: card)
+    }
+
+    private var cancelAction: LHAlertAction? { actions.first { $0.style == .cancel } }
+
+    override func accessibilityPerformEscape() -> Bool {
+        guard let cancel = cancelAction else { return false }
+        finish(with: cancel)
+        return true
+    }
+
+    @objc private func dimTapped() {
+        if let cancel = cancelAction { finish(with: cancel) }
+    }
+
+    @objc private func buttonTapped(_ sender: UIButton) {
+        guard actions.indices.contains(sender.tag) else { return }
+        finish(with: actions[sender.tag])
+    }
+
+    private func finish(with action: LHAlertAction) {
+        guard !dismissing else { return }
+        dismissing = true
+        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                       options: [.beginFromCurrentState], animations: {
+            self.dimView.alpha = 0
+            self.card.alpha = 0
+            self.card.transform = CGAffineTransform(scaleX: 0.94, y: 0.94)
+        }, completion: { _ in
+            self.dismiss(animated: false) { action.handler?(action) }
+        })
     }
 }

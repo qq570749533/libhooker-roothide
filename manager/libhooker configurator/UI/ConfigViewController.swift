@@ -306,13 +306,13 @@ class ConfigViewController: UITableViewController {
     @objc private func useInheritedConfiguration() {
         guard isInteractive, let service = launchService else { return }
         let alert = allowlist
-            ? UIAlertController(title: String(localizationKey: "Remove from Allowlist"),
+            ? LHAlertController(title: String(localizationKey: "Remove from Allowlist"),
                                 message: String(localizationKey: "Remove this process's record. In allowlist mode it will no longer load any tweaks."),
                                 preferredStyle: .alert)
-            : UIAlertController(title: String(localizationKey: "Use Inherited Configuration"),
+            : LHAlertController(title: String(localizationKey: "Use Inherited Configuration"),
                                 message: String(localizationKey: "Remove this process override and use the next matching path or default record."),
                                 preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
             if self.allowlist { defaults.removeFromAllowlist(bundle: service.bundle, path: service.path) }
@@ -322,7 +322,7 @@ class ConfigViewController: UITableViewController {
             self.applySnapshot()
             self.applyStateInPlace()   // 1.5.8：开关/分区带动画过渡，不整表硬切
         })
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 

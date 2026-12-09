@@ -112,9 +112,9 @@ class TweaksEnabledSwitch: LHSwitchCell {
         let message = "\(userspaceRebootSupported() ? String(localizationKey: "A userspace reboot") : String(localizationKey: "An ldrestart"))"
             + " " + String(localizationKey: "is required to apply changes")
         let applyNowTitle = userspaceRebootSupported() ? String(localizationKey: "Reboot Userspace") : String(localizationKey: "ldRestart")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Later"), style: .cancel))
-        alert.addAction(UIAlertAction(title: applyNowTitle, style: .destructive) { _ in
+        let alert = LHAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Later"), style: .cancel))
+        alert.addAction(LHAlertAction(title: applyNowTitle, style: .destructive) { _ in
             userspaceReboot()
         })
         self.presentVC?.present(alert, animated: true, completion: nil)
@@ -145,9 +145,9 @@ class OldABIEnabledSwitch: LHSwitchCell {
         let message = "\(userspaceRebootSupported() ? String(localizationKey: "A userspace reboot") : String(localizationKey: "An ldrestart"))"
             + " " + String(localizationKey: "is required to apply changes")
         let applyNowTitle = userspaceRebootSupported() ? String(localizationKey: "Reboot Userspace") : String(localizationKey: "ldRestart")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Later"), style: .cancel))
-        alert.addAction(UIAlertAction(title: applyNowTitle, style: .destructive) { _ in
+        let alert = LHAlertController(title: title, message: message, preferredStyle: .alert)
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Later"), style: .cancel))
+        alert.addAction(LHAlertAction(title: applyNowTitle, style: .destructive) { _ in
             userspaceReboot()
         })
         self.presentVC?.present(alert, animated: true, completion: nil)

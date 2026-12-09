@@ -92,25 +92,25 @@ final class AppExtensionListView: BaseTableViewController {
 
     private func confirmFollowAll() {
         guard let host = host else { return }
-        let alert = UIAlertController(title: String(localizationKey: "All Follow Host"),
+        let alert = LHAlertController(title: String(localizationKey: "All Follow Host"),
                                       message: String(format: String(localizationKey: "All %d extensions will use the configuration of “%@”. Their own configurations will be replaced."),
                                                       extensions.count, host.name),
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .default) { [weak self] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .default) { [weak self] _ in
             self?.apply { [LHProcessConfiguration.inheritBundleKey: $0.hostBundle] }
         })
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
     private func confirmResetAll() {
-        let alert = UIAlertController(title: String(localizationKey: "Reset All to Default"),
+        let alert = LHAlertController(title: String(localizationKey: "Reset All to Default"),
                                       message: String(localizationKey: "Remove the records of all extensions of this app. They will use the default configuration."),
                                       preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             self?.apply { _ in nil }
         })
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
