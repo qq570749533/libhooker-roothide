@@ -80,8 +80,11 @@ final class AllowlistSetupViewController: UITableViewController {
 
     @objc private func cancel() { dismiss(animated: true) }
 
+    /// 当前选择对应的切换方式（弹窗的「切换」按钮读取）。
+    var seed: LHSwitchSeed { convert ? .convert(seeds) : .fresh(seeds) }
+
     @objc private func confirm() {
-        let seed: LHSwitchSeed = convert ? .convert(seeds) : .fresh(seeds)
+        let seed = self.seed
         let callback = onConfirm
         dismiss(animated: true) { callback?(seed) }
     }

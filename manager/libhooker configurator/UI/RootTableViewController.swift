@@ -690,8 +690,17 @@ extension RootTableViewController {
         setup.onConfirm = { [weak self] seed in
             self?.performModeSwitch(to: .allow, seed: seed)
         }
-        let navigation = UINavigationController(rootViewController: setup)
-        present(navigation, animated: true)
+        // 1.6.0：与其它提示同款的卡片弹窗（以前是整页 sheet）。
+        let alert = LHAlertController(title: String(localizationKey: "Allowlist Mode"), message: nil, preferredStyle: .alert)
+        alert.contentController = setup
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        let confirm = LHAlertAction(title: String(localizationKey: "Switch"), style: .default) { [weak self, weak setup] _ in
+            guard let seed = setup?.seed else { return }
+            self?.performModeSwitch(to: .allow, seed: seed)
+        }
+        alert.addAction(confirm)
+        alert.preferredAction = confirm
+        present(alert, animated: true)
     }
 
     /// 一次 update + synchronize 完成切换（原子写）。覆盖已存的另一套配置前先备份整个文件。
@@ -2011,6 +2020,10 @@ final class LHAlertController: UIViewController {
     private let dimView = UIView()
     private let card = UIView()
     private var dismissing = false
+    /// 1.6.0：卡片里嵌一个表格页（标题与按钮之间），例如白名单设置；高度跟随表格内容，超出时表格内部滚动。
+    var contentController: UITableViewController?
+    private var contentHeight: NSLayoutConstraint?
+    private var contentSizeObservation: NSKeyValueObservation?
 
     init(title: String?, message: String?, preferredStyle: Style) {
         titleText = title
@@ -2078,7 +2091,7 @@ final class LHAlertController: UIViewController {
         dimView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(dimTapped)))
         view.addSubview(dimView)
 
-        card.backgroundColor = Self.cardColor
+        card.backgroundColor = contentController == nil ? Self.cardColor : ThemeManager.backgroundColour
         card.layer.cornerRadius = LH.Radius.card
         if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
         card.layer.shadowColor = UIColor.black.cgColor
@@ -2134,13 +2147,40 @@ final class LHAlertController: UIViewController {
         buttonStack.translatesAutoresizingMaskIntoConstraints = false
         card.addSubview(buttonStack)
 
+        // 嵌入的表格页：放在文字与按钮之间，左右贴边（表格自带内边距）。
+        var below: NSLayoutYAxisAnchor = scroll.bottomAnchor
+        var gap: CGFloat = texts.isEmpty ? 0 : 20
+        if let child = contentController {
+            addChild(child)
+            let table = child.tableView!
+            table.translatesAutoresizingMaskIntoConstraints = false
+            table.backgroundColor = .clear
+            table.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNonzeroMagnitude))
+            if #available(iOS 15.0, *) { table.sectionHeaderTopPadding = 0 }
+            card.addSubview(table)
+            child.didMove(toParent: self)
+            let height = table.heightAnchor.constraint(equalToConstant: 200)
+            height.priority = .defaultHigh
+            contentHeight = height
+            NSLayoutConstraint.activate([
+                table.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: texts.isEmpty ? 8 : 4),
+                table.leadingAnchor.constraint(equalTo: card.leadingAnchor),
+                table.trailingAnchor.constraint(equalTo: card.trailingAnchor),
+                height
+            ])
+            contentSizeObservation = table.observe(\.contentSize, options: [.initial, .new]) { [weak self] table, _ in
+                DispatchQueue.main.async { self?.contentHeight?.constant = ceil(table.contentSize.height) }
+            }
+            below = table.bottomAnchor
+            gap = 4
+        }
+
         let fitHeight = scroll.heightAnchor.constraint(equalTo: content.heightAnchor)
         fitHeight.priority = .defaultHigh
-        let preferredWidth = card.widthAnchor.constraint(equalToConstant: 320)
+        let preferredWidth = card.widthAnchor.constraint(equalToConstant: contentController == nil ? 320 : 360)
         preferredWidth.priority = .defaultHigh
         let guide: UILayoutGuide
         if #available(iOS 11.0, *) { guide = view.safeAreaLayoutGuide } else { guide = view.layoutMarginsGuide }
-        let textGap: CGFloat = texts.isEmpty ? 0 : 20
         NSLayoutConstraint.activate([
             dimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             dimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -2163,7 +2203,7 @@ final class LHAlertController: UIViewController {
             content.trailingAnchor.constraint(equalTo: scroll.trailingAnchor),
             content.widthAnchor.constraint(equalTo: scroll.widthAnchor),
 
-            buttonStack.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: textGap),
+            buttonStack.topAnchor.constraint(equalTo: below, constant: gap),
             buttonStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
             buttonStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
             buttonStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20)
