@@ -326,8 +326,9 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
-        // 1.6.0 白名单：已装插件会 hook 的进程整行淡紫高亮（在「全部」里也已排到最前）。
-        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), tweakTargets.isTargeted(service(at: indexPath)) {
+        // 1.6.0 白名单：已装插件会 hook、但还没被允许注入的进程整行淡紫高亮（在「全部」里也已排到最前）；允许后取消高亮。
+        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), tweakTargets.isTargeted(service(at: indexPath)),
+           !summary.isEnabled(service(at: indexPath)) {
             cell.backgroundView?.backgroundColor = Self.allowedRowColor
         }
     }
