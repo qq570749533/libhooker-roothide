@@ -41,6 +41,9 @@ class ConfigViewController: UITableViewController {
     private let headerView = ProcessHeaderView(frame: CGRect(x: 0, y: 0, width: 320, height: 176))
     /// 顶栏小标题：头部离开后淡入。title 本身保留，给下一级页面的返回按钮用。
     private let titleLabel = UILabel()
+    /// 1.5.9：titleView 换成透明容器，标题 alpha 设在容器里的 label 上。导航栏在 push/pop（含侧滑返回、
+    /// 取消侧滑）时会自己把 titleView 的 alpha 动画到 1，直接淡 titleView 会被系统改回来，标题就忽闪。
+    private let titleContainer = UIView()
 
     deinit {
         if let observer = foregroundObserver { NotificationCenter.default.removeObserver(observer) }
@@ -51,6 +54,7 @@ class ConfigViewController: UITableViewController {
         // 1.5.8：颜色都是动态色，只有字号变化才需要重排（进后台时系统的深浅色快照不再触发两次刷新）。
         guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         titleLabel.sizeToFit()
+        titleContainer.frame.size = titleLabel.frame.size
         view.setNeedsLayout()
         tableView.reloadData()
     }
@@ -74,7 +78,10 @@ class ConfigViewController: UITableViewController {
             titleLabel.lineBreakMode = .byTruncatingTail
             titleLabel.sizeToFit()
             titleLabel.alpha = 0
-            navigationItem.titleView = titleLabel
+            titleLabel.frame.origin = .zero
+            titleContainer.frame = titleLabel.frame
+            titleContainer.addSubview(titleLabel)
+            navigationItem.titleView = titleContainer
             tableView.tableHeaderView = headerView
             updateHeader()
         }
@@ -160,13 +167,16 @@ class ConfigViewController: UITableViewController {
 
     /// 与首页相同：头部底边进入顶栏下 40pt 内时小标题从 0 淡入到 1。
     private func updateTitleAlpha() {
-        guard navigationItem.titleView === titleLabel else { return }
+        guard navigationItem.titleView === titleContainer else { return }
         let headerBottom = headerView.frame.maxY - tableView.contentOffset.y - tableView.adjustedContentInset.top
         titleLabel.alpha = max(0, min(1, (40 - headerBottom) / 40))
         // 1.5.8：长名称不再压到右上角按钮，标题最宽为屏宽的一半（截断显示）。
         let fit = titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44)).width
         let width = min(fit, view.bounds.width * 0.5)
-        if abs(titleLabel.frame.width - width) > 0.5 { titleLabel.frame.size.width = width }
+        if abs(titleLabel.frame.width - width) > 0.5 {
+            titleLabel.frame.size.width = width
+            titleContainer.frame.size = titleLabel.frame.size
+        }
     }
 
     private func updateHeader() {

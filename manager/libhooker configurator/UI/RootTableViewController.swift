@@ -26,6 +26,9 @@ class RootTableViewController: BaseTableViewController {
     private let moreSection = -1
     #endif
     private let titleLabel = UILabel()
+    /// 1.5.9：titleView 换成透明容器，标题 alpha 设在容器里的 label 上。导航栏在 push/pop（含侧滑返回、
+    /// 取消侧滑）时会自己把 titleView 的 alpha 动画到 1，直接淡 titleView 会被系统改回来，标题就忽闪。
+    private let titleContainer = UIView()
     /// 顶栏背景与小标题共用的淡入进度（0 = 透明，1 = 不透明）。
     private var barProgress: CGFloat = 0
     private var transparentAppearanceSet = false
@@ -57,7 +60,10 @@ class RootTableViewController: BaseTableViewController {
         titleLabel.textColor = ThemeManager.labelColour
         titleLabel.sizeToFit()
         titleLabel.alpha = 0
-        navigationItem.titleView = titleLabel
+        titleLabel.frame.origin = .zero
+        titleContainer.frame = titleLabel.frame
+        titleContainer.addSubview(titleLabel)
+        navigationItem.titleView = titleContainer
         // 1.5.7：iOS 13/14 的 scrollEdgeAppearance 只对大标题生效，所以 standard/compact/scrollEdge
         // 全部由 updateScrollChrome() 按同一进度插值；iOS 12 保持系统默认顶栏（降级）。
         updateScrollChrome()
@@ -278,6 +284,7 @@ class RootTableViewController: BaseTableViewController {
         // 1.5.8：只在字号变化时重排；颜色都是动态色，深浅色切换不需要整表刷新。
         guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         titleLabel.sizeToFit()
+        titleContainer.frame.size = titleLabel.frame.size
         tableView.reloadData()
     }
 
