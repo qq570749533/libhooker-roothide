@@ -44,10 +44,6 @@ class TweakCompatibilityList: BaseTableViewController {
 
         self.title = String(localizationKey: "Tweak Compatibility")
         navigationItem.largeTitleDisplayMode = .never
-        // 1.5.9：页面顶部图标，跟随首页「插件兼容性」行的图标（同符号、超椭圆、品牌紫）。
-        if let icon = PageIconHeaderView.icon(["checkmark.shield.fill", "checkmark.circle.fill"]) {
-            tableView.tableHeaderView = PageIconHeaderView(icon: icon, accessory: nil, width: tableView.bounds.width)
-        }
     }
 
     override func numberOfSections(in tableView: UITableView) -> Int {
