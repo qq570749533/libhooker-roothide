@@ -26,7 +26,8 @@ class LaunchServiceListView: BaseTableViewController {
     private var services: [LaunchService] = []
     private var visibleServices: [LaunchService] = []
     private var customizedServices: [LaunchService] = []
-    private var otherServices: [LaunchService] = []
+    /// 1.5.8：配置快照，在 updateSearchResults 开头取一次，cellForRow 复用。
+    private var summary = ConfigSummary.Snapshot()
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
     private let segment: UISegmentedControl = CapsuleSegmentedControl(items: ["", ""])   // 1.5.8：胶囊外框 + 胶囊滑块
     private var showCustomized = false   // 1.5.7：首次默认「全部」，之后记住上次选择
@@ -68,6 +69,7 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         tableView.reloadData()
     }
 
@@ -89,6 +91,7 @@ class LaunchServiceListView: BaseTableViewController {
         definesPresentationContext = true
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
+        tableView.register(ProcessListCell.self, forCellReuseIdentifier: "ProcessListCell")
         listStatus = String(localizationKey: "Loading process list…")
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(fetch), for: .valueChanged)
@@ -102,6 +105,12 @@ class LaunchServiceListView: BaseTableViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isVisible = true
+        deselectSelectedRowAlongsideTransition()
+    }
+
+    // 1.5.8：刷新推迟到 viewDidAppear，侧滑返回到一半时不再整表刷新（取消侧滑也不闪）。
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
         if !services.isEmpty { updateSearchResults(for: searchController) }
         fetch()
     }
@@ -117,38 +126,36 @@ class LaunchServiceListView: BaseTableViewController {
     private func service(at indexPath: IndexPath) -> LaunchService { sectionLists[indexPath.section][indexPath.row] }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = reusableCell(withStyle: .subtitle, reuseIdentifier: "ProcessCell")
+        let cell = tableView.dequeueReusableCell(withIdentifier: "ProcessListCell", for: indexPath) as! ProcessListCell
         let service = self.service(at: indexPath)
+        cell.backgroundColor = ThemeManager.backgroundColour
         cell.textLabel?.text = service.name
         cell.detailTextLabel?.text = service.bundle.isEmpty ? service.path : service.bundle
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
-        cell.textLabel?.font = LHFont.scaled(17, .medium)
-        cell.detailTextLabel?.font = LHFont.footnote()
+        cell.textLabel?.font = LH.Font.rowTitle
+        cell.detailTextLabel?.font = LH.Font.subtitle
         cell.textLabel?.lhAdjustsFontForContentSize()
         cell.detailTextLabel?.lhAdjustsFontForContentSize()
-        if let chip = StatusChip.make(for: service) {
-            // 1.5.7：胶囊与 > 箭头放在同一个 accessory 里，可点击提示与其他行一致。
-            cell.accessoryView = StatusChip.accessory(with: chip)
-            cell.accessoryType = .none
-        } else {
-            cell.accessoryView = nil
-            cell.accessoryType = .disclosureIndicator
-        }
+        // 1.5.8：所有行统一系统 > 箭头；状态胶囊放在 contentView 右侧。
+        cell.accessoryType = .disclosureIndicator
+        cell.setChip(StatusChip.content(for: service, in: summary))
         if serviceFilter == .apps {
-            let placeholder = SettingsIcon.make(["app.fill", "square.fill"], color: .systemGray3Compat)
+            let placeholder = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand)
             cell.imageView?.image = AppIconLoader.cached(service.bundle) ?? placeholder
             if AppIconLoader.cached(service.bundle) == nil, !AppIconLoader.isMissing(service.bundle) {
                 let bundle = service.bundle
                 AppIconLoader.load(bundle) { [weak self, weak cell] image in
-                    guard let self = self, let cell = cell, image != nil,
+                    guard let self = self, let cell = cell, let image = image,
                           let path = self.tableView.indexPath(for: cell),
-                          self.service(at: path).bundle == bundle else { return }
-                    cell.imageView?.image = image
+                          self.service(at: path).bundle == bundle, let imageView = cell.imageView else { return }
+                    // 1.5.8：占位图 → 真实图标交叉淡入，不再「跳」一下。
+                    UIView.transition(with: imageView, duration: 0.15, options: .transitionCrossDissolve,
+                                      animations: { imageView.image = image })
                 }
             }
         } else {
-            cell.imageView?.image = SettingsIcon.make(["gearshape.fill", "gear"], color: .systemOrange)
+            cell.imageView?.image = SettingsIcon.make(["gearshape.fill", "gear"], tint: .brand)
         }
         return cell
     }
@@ -159,7 +166,9 @@ class LaunchServiceListView: BaseTableViewController {
         Haptics.selection()
         showCustomized = segment.selectedSegmentIndex == 0
         UserDefaults.standard.set(showCustomized, forKey: segmentDefaultsKey)
-        tableView.reloadData()
+        // 1.5.8：切换分段时列表交叉淡入，不再硬刷。
+        UIView.transition(with: tableView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction],
+                          animations: { self.tableView.reloadData() })
     }
 
     /// 有自定义项时显示分段控件（带数量），没有时去掉表头留白直接列出全部。
@@ -174,27 +183,39 @@ class LaunchServiceListView: BaseTableViewController {
         segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
         if tableView.tableHeaderView?.subviews.first !== segment {
             // 宽度为 0（尚未布局）时也不冲突：trailing/bottom 取 999，表格布局后会把表头拉到正确宽度。
-            let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: 52))
+            // 1.5.8：上下 12 / 12，分段 36 高，与卡片之间统一 12pt 节奏。
+            let header = UIView(frame: CGRect(x: 0, y: 0, width: tableView.bounds.width, height: Self.segmentHeaderHeight))
             segment.translatesAutoresizingMaskIntoConstraints = false
             header.addSubview(segment)
             let trailing = segment.trailingAnchor.constraint(equalTo: header.layoutMarginsGuide.trailingAnchor)
             trailing.priority = UILayoutPriority(999)
-            let bottom = segment.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8)
+            let bottom = segment.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -LH.Space.m)
             bottom.priority = UILayoutPriority(999)
             NSLayoutConstraint.activate([
                 segment.leadingAnchor.constraint(equalTo: header.layoutMarginsGuide.leadingAnchor),
                 trailing,
-                segment.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
+                segment.topAnchor.constraint(equalTo: header.topAnchor, constant: LH.Space.m),
                 bottom,
-                segment.heightAnchor.constraint(equalToConstant: 36)   // 1.5.8：32 → 36，胶囊更舒展
+                segment.heightAnchor.constraint(equalToConstant: LH.Size.segment)   // 1.5.8：32 → 36，胶囊更舒展
             ])
             header.preservesSuperviewLayoutMargins = true
             tableView.tableHeaderView = header
         }
     }
 
+    private static let segmentHeaderHeight = LH.Space.m + LH.Size.segment + LH.Space.m
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // 1.5.8：搜索框做成胶囊（与分段控件一致）。
+        if #available(iOS 13.0, *) {
+            let field = searchController.searchBar.searchTextField
+            if field.bounds.height > 0 {
+                field.layer.cornerRadius = field.bounds.height / 2
+                field.layer.cornerCurve = .circular
+                field.layer.masksToBounds = true
+            }
+        }
         // 表头在 tableView 宽度确定后再对齐一次宽度。
         if let header = tableView.tableHeaderView, header.subviews.first === segment,
            tableView.bounds.width > 0, header.frame.width != tableView.bounds.width {
@@ -203,7 +224,10 @@ class LaunchServiceListView: BaseTableViewController {
         }
     }
 
-    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat { 8 }
+    // 1.5.8：有分段表头时由表头底部 12pt 提供间距；没有时留 12pt。
+    override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
+        tableView.tableHeaderView?.subviews.first === segment ? CGFloat.leastNonzeroMagnitude : LH.Space.m
+    }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         section == sectionLists.count - 1 ? listStatus : nil
@@ -215,7 +239,7 @@ class LaunchServiceListView: BaseTableViewController {
 
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
+        // 1.5.8：不在 push 前取消选中，返回时随转场渐隐（viewWillAppear）。
         let controller: ConfigViewController
         if #available(iOS 13.0, *) { controller = ConfigViewController(style: .insetGrouped) }
         else { controller = ConfigViewController(style: .grouped) }
@@ -364,8 +388,9 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
             $0.name.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
                 || $0.path.localizedCaseInsensitiveContains(text)
         }
-        customizedServices = visibleServices.filter(ConfigSummary.isCustomized)
-        otherServices = visibleServices.filter { !ConfigSummary.isCustomized($0) }
+        summary = ConfigSummary.Snapshot()
+        let summary = self.summary
+        customizedServices = visibleServices.filter { summary.isCustomized($0) }
         updateSegmentHeader()
         updateEmptyState(searching: !text.isEmpty)
         tableView.reloadData()
@@ -391,13 +416,23 @@ extension UIColor {
 
 /// 列表为空或搜索无结果时的占位：大号符号 + 一行说明。
 final class EmptyStateView: UIView {
+    private var centerY: NSLayoutConstraint!
+
+    // 1.5.8：横屏较矮时上移更多，不压到搜索框。
+    override func layoutSubviews() {
+        let constant = min(-40, -bounds.height * 0.1)
+        if centerY.constant != constant { centerY.constant = constant }
+        super.layoutSubviews()
+    }
+
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     init(symbol: String, title: String) {
         super.init(frame: .zero)
         let label = UILabel()
         label.text = title
-        label.font = .systemFont(ofSize: 17, weight: .semibold)
+        label.font = LH.Font.emptyTitle
+        label.lhAdjustsFontForContentSize()
         label.textColor = .lhSecondaryLabel
         label.textAlignment = .center
         label.numberOfLines = 0
@@ -414,9 +449,10 @@ final class EmptyStateView: UIView {
         stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
+        centerY = stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -40)
         NSLayoutConstraint.activate([
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -40),
+            centerY,
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 32),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -32)
         ])
@@ -427,41 +463,60 @@ final class SpacerHeader: UIView {}
 
 /// 列表行右侧状态徽章：插件已关闭（红）/ 已自定义（品牌紫）。胶囊形。
 enum StatusChip {
-    static func make(for service: LaunchService) -> UIView? {
-        guard ConfigSummary.isCustomized(service) else { return nil }
-        let off = ConfigSummary.record(for: service)?["enableTweaks"] as? Bool == false
-        let label = PaddedLabel()
-        label.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
-        label.font = LHFont.scaled(12, .semibold, style: .caption1)
-        label.lhAdjustsFontForContentSize()
-        label.text = String(localizationKey: off ? "Tweaks Off" : "Customized")
-        let color: UIColor = off ? .systemRed : .lhAccent
-        label.textColor = color
-        label.backgroundColor = color.withAlphaComponent(0.16)
-        label.sizeToFit()
-        label.frame.size = label.intrinsicContentSize
-        label.layer.cornerRadius = label.frame.height / 2
-        label.layer.masksToBounds = true
-        return label
+    static func content(for service: LaunchService, in summary: ConfigSummary.Snapshot) -> (text: String, color: UIColor)? {
+        guard summary.isCustomized(service) else { return nil }
+        let off = summary.record(for: service)?["enableTweaks"] as? Bool == false
+        return off ? (String(localizationKey: "Tweaks Off"), LH.Color.dangerText) : (String(localizationKey: "Customized"), .lhAccent)
+    }
+}
+
+/// 1.5.8：进程列表行。状态胶囊放在 contentView 右侧（箭头统一用系统 .disclosureIndicator），
+/// 标题/副标题让出胶囊的位置；VoiceOver 读出胶囊文字（accessibilityValue）。
+final class ProcessListCell: UITableViewCell {
+    private let chip = PaddedLabel()
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .gray
+        chip.isHidden = true
+        chip.isAccessibilityElement = false
+        contentView.addSubview(chip)
     }
 
-    /// 胶囊 + 系统样式的 > 箭头，作为一个 accessoryView。iOS 12 无 SF Symbols 时只显示胶囊。
-    static func accessory(with chip: UIView) -> UIView {
-        guard #available(iOS 13.0, *),
-              let chevron = UIImage(systemName: "chevron.right",
-                                    withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)) else {
-            return chip
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        setChip(nil)
+    }
+
+    func setChip(_ content: (text: String, color: UIColor)?) {
+        chip.isHidden = content == nil
+        accessibilityValue = content?.text
+        guard let content = content else { return }
+        LH.Chip.style(chip, color: content.color)
+        chip.text = content.text
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !chip.isHidden else { return }
+        let size = chip.intrinsicContentSize
+        let bounds = contentView.bounds
+        let rtl = effectiveUserInterfaceLayoutDirection == .rightToLeft
+        let x = rtl ? LH.Space.s : bounds.width - LH.Space.s - size.width
+        chip.frame = CGRect(x: x, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        for label in [textLabel, detailTextLabel].compactMap({ $0 }) {
+            var frame = label.frame
+            if rtl {
+                let minX = chip.frame.maxX + LH.Space.s
+                if frame.minX < minX { frame.size.width -= minX - frame.minX; frame.origin.x = minX }
+            } else {
+                let maxX = chip.frame.minX - LH.Space.s
+                if frame.maxX > maxX { frame.size.width = max(0, maxX - frame.minX) }
+            }
+            label.frame = frame
         }
-        let arrow = UIImageView(image: chevron.imageFlippedForRightToLeftLayoutDirection())
-        arrow.tintColor = .tertiaryLabel
-        arrow.sizeToFit()
-        let spacing: CGFloat = 8
-        let height = max(chip.frame.height, arrow.frame.height)
-        let container = UIView(frame: CGRect(x: 0, y: 0, width: chip.frame.width + spacing + arrow.frame.width, height: height))
-        chip.frame.origin = CGPoint(x: 0, y: (height - chip.frame.height) / 2)
-        arrow.frame.origin = CGPoint(x: chip.frame.maxX + spacing, y: (height - arrow.frame.height) / 2)
-        container.addSubview(chip)
-        container.addSubview(arrow)
-        return container
     }
 }

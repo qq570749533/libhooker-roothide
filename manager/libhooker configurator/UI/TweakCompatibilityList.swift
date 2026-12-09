@@ -35,6 +35,7 @@ class TweakCompatibilityList: BaseTableViewController {
     
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         self.tableView.reloadData()
     }
     
@@ -57,15 +58,19 @@ class TweakCompatibilityList: BaseTableViewController {
         let cell = self.reusableCell(withStyle: .value1, reuseIdentifier: "DefaultCell")
         cell.textLabel?.text = tweaksList[indexPath.row].humanReadableName
         cell.detailTextLabel?.text = self.names[tweaksList[indexPath.row].state.rawValue]
-        cell.detailTextLabel?.textColor = .systemBlue
+        cell.detailTextLabel?.textColor = .lhAccent   // 1.5.8：与全局品牌色一致
         cell.accessoryType = .disclosureIndicator
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.backgroundColor = ThemeManager.backgroundColour
         return cell
     }
     
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        deselectSelectedRowAlongsideTransition()
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
         let csv: CompatibilitySelectView
         if #available(iOS 13, *) {
             csv = CompatibilitySelectView(style: .insetGrouped)
@@ -87,7 +92,7 @@ class TweakCompatibilityList: BaseTableViewController {
             config[tweakConfig.name] = false
         }
         LHUserDefaults.standard.set(config, forKey: "memPrefs")
-        LHUserDefaults.standard.synchronize()
+        if !LHUserDefaults.standard.synchronize() { showPreferenceError() }   // 1.5.8：保存失败要告诉用户
     }
     
     static func fetch() -> [TweakCompatibilityConfig] {
@@ -133,6 +138,7 @@ class CompatibilitySelectView: BaseTableViewController {
     
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         self.tableView.reloadData()
     }
 
@@ -165,7 +171,11 @@ class CompatibilitySelectView: BaseTableViewController {
               let saveFunc = saveFunc else { return }
         config.state = CompatibilityMode.allCases[indexPath.row]
         self.config = config
-        self.tableView.reloadData()
+        Haptics.selection()
+        // 1.5.8：只改可见行的勾选，不整表刷新。
+        for visible in tableView.indexPathsForVisibleRows ?? [] {
+            tableView.cellForRow(at: visible)?.accessoryType = config.state == CompatibilityMode.allCases[visible.row] ? .checkmark : .none
+        }
         saveFunc(config)
     }
     

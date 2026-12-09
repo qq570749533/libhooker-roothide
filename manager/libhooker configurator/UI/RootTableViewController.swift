@@ -26,8 +26,12 @@ class RootTableViewController: BaseTableViewController {
     private let moreSection = -1
     #endif
     private let titleLabel = UILabel()
-    /// 顶栏背景与小标题共用的淡入进度（0 = 透明，1 = 不透明），量化后才重设外观。
-    private var barProgress: CGFloat = -1
+    /// 顶栏背景与小标题共用的淡入进度（0 = 透明，1 = 不透明）。
+    private var barProgress: CGFloat = 0
+    private var transparentAppearanceSet = false
+    private let barBackdrop = UIView()
+    private let barHairline = UIView()
+    private var barBackdropVisible = false
     private var preferencesReady = false
     private var refreshing = false
     private var refreshPending = false
@@ -103,6 +107,23 @@ class RootTableViewController: BaseTableViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        deselectSelectedRowAlongsideTransition()
+        #if LHC_ROOTHIDE
+        installBarBackdrop()
+        setBarBackdropVisible(true)
+        #endif
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        #if LHC_ROOTHIDE
+        setBarBackdropVisible(false)
+        #endif
+    }
+
+    // 1.5.8：刷新推迟到 viewDidAppear，侧滑返回进行到一半时不再整表刷新（取消侧滑也不闪）。
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
         refreshContent(force: false)
     }
 
@@ -170,6 +191,9 @@ class RootTableViewController: BaseTableViewController {
     }
 
     /// 头图底边滑到顶栏下 40pt 内时，小标题与顶栏背景按同一 alpha 从 0 渐变到 1。
+    /// 1.5.8：导航栏外观只设置一次（透明），不再每 5% 进度替换 standard/compact/scrollEdge 外观——那会让
+    /// push/pop 时标题闪烁。渐变由自己的背景视图（插在导航栏背景之上、内容之下）调 alpha 完成，
+    /// 离开首页时随转场淡出，回到首页时随转场淡回。iOS 12 保持系统默认顶栏（降级）。
     private func updateScrollChrome() {
         guard isViewLoaded else { return }
         var progress: CGFloat = 0
@@ -179,20 +203,65 @@ class RootTableViewController: BaseTableViewController {
             progress = max(0, min(1, (40 - heroBottom) / 40))
         }
         titleLabel.alpha = progress
-        let quantized = (progress * 20).rounded() / 20
-        guard quantized != barProgress else { return }
-        barProgress = quantized
+        barProgress = progress
         if #available(iOS 13.0, *) {
-            let appearance = UINavigationBarAppearance()
-            appearance.configureWithTransparentBackground()
-            if quantized > 0 {
-                appearance.backgroundColor = UIColor.lhFaded(.systemGroupedBackground, by: 0.94 * quantized)
-                appearance.shadowColor = UIColor.lhFaded(.separator, by: quantized)
+            if !transparentAppearanceSet {
+                transparentAppearanceSet = true
+                let appearance = UINavigationBarAppearance()
+                appearance.configureWithTransparentBackground()
+                navigationItem.standardAppearance = appearance
+                navigationItem.compactAppearance = appearance
+                navigationItem.scrollEdgeAppearance = appearance
+                if #available(iOS 15.0, *) { navigationItem.compactScrollEdgeAppearance = appearance }
             }
-            navigationItem.standardAppearance = appearance
-            navigationItem.compactAppearance = appearance
-            navigationItem.scrollEdgeAppearance = appearance
-            if #available(iOS 15.0, *) { navigationItem.compactScrollEdgeAppearance = appearance }
+            if barBackdropVisible, navigationController?.topViewController === self, transitionCoordinator == nil {
+                barBackdrop.alpha = progress
+            }
+            layoutBarBackdrop()
+        }
+    }
+
+    private func installBarBackdrop() {
+        guard #available(iOS 13.0, *), let bar = navigationController?.navigationBar else { return }
+        if barBackdrop.superview !== bar {
+            barBackdrop.backgroundColor = UIColor.lhFaded(.systemGroupedBackground, by: 0.94)
+            barBackdrop.isUserInteractionEnabled = false
+            barBackdrop.alpha = 0
+            barHairline.backgroundColor = .separator
+            barHairline.autoresizingMask = [.flexibleWidth, .flexibleTopMargin]
+            barBackdrop.addSubview(barHairline)
+            // 下标 1：系统背景（下标 0）之上、按钮与标题之下；系统背景本身是透明外观。
+            bar.insertSubview(barBackdrop, at: min(1, bar.subviews.count))
+        }
+        layoutBarBackdrop()
+    }
+
+    private func layoutBarBackdrop() {
+        guard let bar = barBackdrop.superview else { return }
+        // 向上延伸到屏幕顶端，盖住状态栏区域。
+        let top = bar.convert(CGPoint.zero, to: nil).y
+        let frame = CGRect(x: 0, y: -top, width: bar.bounds.width, height: bar.bounds.height + top)
+        if barBackdrop.frame != frame { barBackdrop.frame = frame }
+        let hairline = 1 / UIScreen.main.scale
+        barHairline.frame = CGRect(x: 0, y: frame.height - hairline, width: frame.width, height: hairline)
+    }
+
+    /// 随转场淡入/淡出（可交互的侧滑返回取消时，系统会把动画倒回去）。
+    private func setBarBackdropVisible(_ visible: Bool) {
+        guard barBackdrop.superview != nil else { return }
+        barBackdropVisible = visible
+        let target = visible ? barProgress : 0
+        if let coordinator = transitionCoordinator {
+            coordinator.animate(alongsideTransition: { _ in self.barBackdrop.alpha = target }, completion: { context in
+                if context.isCancelled {
+                    self.barBackdropVisible = !visible
+                    self.barBackdrop.alpha = visible ? 0 : self.barProgress
+                } else {
+                    self.updateScrollChrome()
+                }
+            })
+        } else {
+            barBackdrop.alpha = target
         }
     }
 
@@ -206,6 +275,8 @@ class RootTableViewController: BaseTableViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        // 1.5.8：只在字号变化时重排；颜色都是动态色，深浅色切换不需要整表刷新。
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         titleLabel.sizeToFit()
         tableView.reloadData()
     }
@@ -214,10 +285,13 @@ class RootTableViewController: BaseTableViewController {
     private func updateHeroStatus() {
         guard tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0,
               let hero = tableView.cellForRow(at: IndexPath(row: 0, section: 0)) as? StatusHeroCell else { return }
-        hero.configure(version: DeviceInfo.shared.libhookerVersion(),
-                       enabled: tweaksEnabled,
-                       jailbreak: DeviceInfo.shared.getJailbreakName(),
-                       system: "iOS " + DeviceInfo.shared.iOSVersion())
+        // 「注入中 / 已关闭」0.2s 交叉淡入，不再瞬间跳变。
+        UIView.transition(with: hero.contentView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction], animations: {
+            hero.configure(version: DeviceInfo.shared.libhookerVersion(),
+                           enabled: self.tweaksEnabled,
+                           jailbreak: DeviceInfo.shared.getJailbreakName(),
+                           system: "iOS " + DeviceInfo.shared.iOSVersion())
+        })
     }
 
     /// 1.5.8：作者弹窗（自定义卡片，见 CreditsViewController）。
@@ -291,8 +365,8 @@ class RootTableViewController: BaseTableViewController {
             cell.textLabel?.lhAdjustsFontForContentSize()
             cell.accessoryView = nil
             cell.accessoryType = row == .reset ? .none : .disclosureIndicator
-            cell.imageView?.image = row == .reset ? SettingsIcon.make(["arrow.counterclockwise"], color: .systemRed)
-                                                  : SettingsIcon.make(["slider.horizontal.3"], color: .systemGray)
+            cell.imageView?.image = row == .reset ? SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
+                                                  : SettingsIcon.make(["slider.horizontal.3"], tint: .brand)
             return cell
         }
         #endif
@@ -306,7 +380,7 @@ class RootTableViewController: BaseTableViewController {
                 let cell = TweaksEnabledSwitch()
                 #endif
                 cell.textLabel?.text = String(localizationKey: "Tweaks")
-                cell.imageView?.image = SettingsIcon.make(["bolt.fill"], color: .systemGreen)
+                cell.imageView?.image = SettingsIcon.make(["bolt.fill"], tint: .brand)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -315,7 +389,7 @@ class RootTableViewController: BaseTableViewController {
                 let cell = SettingsSwitchTableViewCell()
                 cell.textLabel?.text = String(localizationKey: "Allow tweaks in webpages")
                 cell.defaultKey = "webProcessTweaks"
-                cell.imageView?.image = SettingsIcon.make(["globe"], color: .systemBlue)
+                cell.imageView?.image = SettingsIcon.make(["globe"], tint: .brand)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -324,7 +398,7 @@ class RootTableViewController: BaseTableViewController {
                 #if !LHC_ROOTHIDE
                 let cell = OldABIEnabledSwitch()
                 cell.textLabel?.text = String(localizationKey: "Old ABI Patch")
-                cell.imageView?.image = SettingsIcon.make(["wrench.and.screwdriver.fill", "wrench.fill"], color: .systemPink)
+                cell.imageView?.image = SettingsIcon.make(["wrench.and.screwdriver.fill", "wrench.fill"], tint: .brand)
                 cell.presentVC = self
                 cell.textLabel?.textColor = ThemeManager.labelColour
                 cell.backgroundColor = ThemeManager.backgroundColour
@@ -343,12 +417,14 @@ class RootTableViewController: BaseTableViewController {
                 }
                 cell.textLabel?.text = String(localizationKey: key)
                 cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
+                cell.textLabel?.font = LHFont.body()   // 1.5.8：与「更多」分区共用 DefaultCell，显式设置字体避免复用串字
+                cell.textLabel?.lhAdjustsFontForContentSize()
                 cell.accessoryView = nil
                 cell.accessoryType = row == .reset ? .none : .disclosureIndicator
                 switch row {
-                case .compatibility: cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "checkmark.circle.fill"], color: .systemTeal)
-                case .defaults: cell.imageView?.image = SettingsIcon.make(["slider.horizontal.3"], color: .systemGray)
-                default: cell.imageView?.image = SettingsIcon.make(["arrow.counterclockwise"], color: .systemRed)
+                case .compatibility: cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "checkmark.circle.fill"], tint: .brand)
+                case .defaults: cell.imageView?.image = SettingsIcon.make(["slider.horizontal.3"], tint: .brand)
+                default: cell.imageView?.image = SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
                 }
                 return cell
             }
@@ -373,9 +449,9 @@ class RootTableViewController: BaseTableViewController {
             cell.detailTextLabel?.text = count > 0 ? String(format: String(localizationKey: "%d customized"), count) : nil
         }
         switch indexPath.row {
-        case 0: cell.imageView?.image = SettingsIcon.make(["house.fill"], color: .darkGray)
-        case 1: cell.imageView?.image = SettingsIcon.make(["square.grid.2x2.fill", "square.grid.2x2", "app.fill"], color: .systemIndigo)
-        default: cell.imageView?.image = SettingsIcon.make(["cpu", "gearshape.2.fill"], color: .systemOrange)
+        case 0: cell.imageView?.image = SettingsIcon.make(["house.fill"], tint: .brand)
+        case 1: cell.imageView?.image = SettingsIcon.make(["square.grid.2x2.fill", "square.grid.2x2", "app.fill"], tint: .brand)
+        default: cell.imageView?.image = SettingsIcon.make(["cpu", "gearshape.2.fill"], tint: .brand)
         }
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.accessoryType = .disclosureIndicator
@@ -420,7 +496,11 @@ class RootTableViewController: BaseTableViewController {
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-        tableView.deselectRow(at: indexPath, animated: true)
+        // 1.5.8：会 push 的行保持选中，返回时随转场渐隐（viewWillAppear）；其余行立即取消选中。
+        let row: GlobalRow? = indexPath.section == moreSection ? moreRows[indexPath.row]
+            : (indexPath.section == 1 ? globalRows[indexPath.row] : nil)
+        let pushes = indexPath.section == 2 || row == .defaults || row == .compatibility
+        if !pushes { tableView.deselectRow(at: indexPath, animated: true) }
         if indexPath.section == 0 { return }
         if (indexPath.section == 1 || indexPath.section == moreSection) && !preferencesReady { return }
         if indexPath.section == 1 || indexPath.section == moreSection {
@@ -439,6 +519,7 @@ class RootTableViewController: BaseTableViewController {
                                               message: String(localizationKey: "Tweak configurations for all processes will be reset"),
                                               preferredStyle: .alert)
                 alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
+                    Haptics.warning()
                     LHUserDefaults.standard.set(nil, forKey: "tweakconfigs")
                     #if !LHC_ROOTHIDE
                     LHUserDefaults.standard.set(nil, forKey: "memPrefs")
@@ -477,6 +558,27 @@ extension UIViewController {
 }
 
 class BaseTableViewController: UITableViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        clearsSelectionOnViewWillAppear = false   // 1.5.8：改由 deselectSelectedRowAlongsideTransition 处理
+    }
+
+    /// 1.5.8：返回时选中行随转场渐隐；侧滑返回取消则恢复选中（系统设置的行为）。
+    func deselectSelectedRowAlongsideTransition() {
+        guard let indexPath = tableView.indexPathForSelectedRow else { return }
+        if let coordinator = transitionCoordinator {
+            coordinator.animate(alongsideTransition: { _ in
+                self.tableView.deselectRow(at: indexPath, animated: true)
+            }, completion: { context in
+                if context.isCancelled {
+                    self.tableView.selectRow(at: indexPath, animated: false, scrollPosition: .none)
+                }
+            })
+        } else {
+            tableView.deselectRow(at: indexPath, animated: true)
+        }
+    }
+
     func reusableCell(withStyle style: UITableViewCell.CellStyle, reuseIdentifier: String) -> UITableViewCell {
         reusableCell(withStyle: style, reuseIdentifier: reuseIdentifier, cellClass: UITableViewCell.self)
     }
@@ -505,16 +607,27 @@ enum SettingsIcon {
     static let dangerTop = UIColor(red: 0xFF/255, green: 0x6B/255, blue: 0x61/255, alpha: 1)
     static let dangerBottom = UIColor(red: 0xE5/255, green: 0x3A/255, blue: 0x30/255, alpha: 1)
 
-    static func make(_ symbols: [String], color: UIColor, side: CGFloat = 29, corner: CGFloat = 9,
+    static let mutedTop = UIColor(red: 0xB8/255, green: 0xB8/255, blue: 0xBE/255, alpha: 1)
+    static let mutedBottom = UIColor(red: 0x8E/255, green: 0x8E/255, blue: 0x93/255, alpha: 1)
+
+    /// 1.5.8：以前的 color 参数除了红色都被忽略（插件行想用的选中/未选中区分因此失效）。改为显式的三种底色；
+    /// 无用的 corner 参数删除（轮廓始终是超椭圆）。
+    enum Tint: String { case brand, danger, muted }
+
+    static func make(_ symbols: [String], tint: Tint, side: CGFloat = LH.Icon.row,
                      pointSize: CGFloat = 14, glyph: CGFloat = 16) -> UIImage? {
         guard #available(iOS 13.0, *) else { return nil }
-        let danger = color == .systemRed
-        let key = symbols.joined(separator: "|") + (danger ? "#red" : "#brand") + "#\(side)"
+        let key = symbols.joined(separator: "|") + "#" + tint.rawValue + "#\(side)"
         if let cached = cache[key] { return cached }
         let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
         guard let symbol = symbols.lazy.compactMap({ UIImage(systemName: $0, withConfiguration: config) }).first?
                 .withTintColor(.white, renderingMode: .alwaysOriginal) else { return nil }
-        let top = danger ? dangerTop : brandTop, bottom = danger ? dangerBottom : brandBottom
+        let top: UIColor, bottom: UIColor
+        switch tint {
+        case .brand: top = brandTop; bottom = brandBottom
+        case .danger: top = dangerTop; bottom = dangerBottom
+        case .muted: top = mutedTop; bottom = mutedBottom
+        }
         let image = UIGraphicsImageRenderer(size: CGSize(width: side, height: side)).image { ctx in
             let rect = CGRect(x: 0, y: 0, width: side, height: side)
             // 超椭圆（squircle）轮廓：曲率从直边平滑过渡到圆角，比普通圆角更柔和，接近系统 App 图标。
@@ -554,7 +667,7 @@ enum Squircle {
 
 /// 分组圆角 18：系统 insetGrouped 的圆角不可设置，改由背景视图按首/中/末行画出更大的圆角。
 enum RoundedGroup {
-    static let radius: CGFloat = 18
+    static let radius: CGFloat = LH.Radius.card
 
     static func apply(to cell: UITableViewCell, at indexPath: IndexPath, in tableView: UITableView) {
         guard #available(iOS 13.0, *), tableView.style == .insetGrouped else { return }
@@ -613,12 +726,12 @@ enum AppIconLoader {
         let function = unsafeBitCast(method_getImplementation(method), to: IconFunction.self)
         guard let icon = function(UIImage.self, selector, bundle as NSString, 2, scale)?.takeUnretainedValue(),
               icon.size.width > 0 else { return nil }
-        let side: CGFloat = 29
+        let side: CGFloat = LH.Icon.row
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = scale
         return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
             let rect = CGRect(x: 0, y: 0, width: side, height: side)
-            UIBezierPath(roundedRect: rect, cornerRadius: 7).addClip()
+            Squircle.path(in: rect, exponent: 4.6).addClip()   // 1.5.8：与品牌小图标同一种超椭圆轮廓
             icon.draw(in: rect)
         }.withRenderingMode(.alwaysOriginal)
     }
@@ -626,33 +739,110 @@ enum AppIconLoader {
 
 /// 读取当前配置里哪些进程有独立记录（只读，不回退到默认记录）。
 enum ConfigSummary {
-    private static var configs: [String: Any] { LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:] }
+    static var customizedBundles: Set<String> { Snapshot().customizedBundles }
+    static var customizedPaths: Set<String> { Snapshot().customizedPaths }
+    static func record(for service: LaunchService) -> [String: Any]? { Snapshot().record(for: service) }
+    static func isCustomized(_ service: LaunchService) -> Bool { Snapshot().isCustomized(service) }
 
-    static var customizedBundles: Set<String> {
-        Set((configs["bundles"] as? [String: Any] ?? [:]).keys)
-    }
+    /// 1.5.8：一次性取出的配置快照。列表搜索/滚动时复用同一份，不再每个判断都重新取字典。
+    struct Snapshot {
+        private let bundles: [String: Any]
+        private let paths: [String: Any]
+        let customizedBundles: Set<String>
+        let customizedPaths: Set<String>
 
-    static var customizedPaths: Set<String> {
-        Set((configs["paths"] as? [String: Any] ?? [:]).keys)
-    }
+        init() {
+            let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
+            bundles = configs["bundles"] as? [String: Any] ?? [:]
+            paths = configs["paths"] as? [String: Any] ?? [:]
+            customizedBundles = Set(bundles.keys)
+            customizedPaths = Set(paths.keys)
+        }
 
-    static func record(for service: LaunchService) -> [String: Any]? {
-        if !service.bundle.isEmpty, let r = (configs["bundles"] as? [String: Any])?[service.bundle] as? [String: Any] { return r }
-        let path = LHPaths.logical(service.path)
-        guard !path.isEmpty else { return nil }
-        return (configs["paths"] as? [String: Any])?[path] as? [String: Any]
-    }
+        func record(for service: LaunchService) -> [String: Any]? {
+            if !service.bundle.isEmpty, let r = bundles[service.bundle] as? [String: Any] { return r }
+            let path = LHPaths.logical(service.path)
+            guard !path.isEmpty else { return nil }
+            return paths[path] as? [String: Any]
+        }
 
-    static func isCustomized(_ service: LaunchService) -> Bool {
-        if !service.bundle.isEmpty, customizedBundles.contains(service.bundle) { return true }
-        let path = LHPaths.logical(service.path)
-        return !path.isEmpty && customizedPaths.contains(path)
+        func isCustomized(_ service: LaunchService) -> Bool {
+            if !service.bundle.isEmpty, customizedBundles.contains(service.bundle) { return true }
+            let path = LHPaths.logical(service.path)
+            return !path.isEmpty && customizedPaths.contains(path)
+        }
     }
 }
 
+/// 1.5.8：触感统一。共用一个 generator 并在每次触发后 prepare()，下一次没有延迟；重置/恢复继承用 warning。
 enum Haptics {
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
     static func selection() {
-        UISelectionFeedbackGenerator().selectionChanged()
+        selectionGenerator.selectionChanged()
+        selectionGenerator.prepare()
+    }
+
+    static func warning() {
+        notificationGenerator.notificationOccurred(.warning)
+        notificationGenerator.prepare()
+    }
+}
+
+/// 1.5.8：统一设计常量（圆角 / 间距 / 尺寸 / 字体 / 胶囊 / 颜色），替换各处魔法数。
+enum LH {
+    enum Radius {
+        static let hero: CGFloat = 22        // 首页头图（唯一的大卡）
+        static let card: CGFloat = 18        // 分组、ToggleTile、作者弹窗卡片
+        static let inset: CGFloat = 12       // 卡片里的内嵌分组
+        static let iconRatio: CGFloat = 0.225 // 图标圆角 = 边长 × 0.225（continuous / 超椭圆）
+        static func icon(_ side: CGFloat) -> CGFloat { (side * iconRatio).rounded() }
+        // 分段控件、搜索框、状态胶囊、按钮：胶囊 = 高度 / 2（各控件在布局时按实际高度设置）
+    }
+    enum Space {
+        static let xs: CGFloat = 4, s: CGFloat = 8, m: CGFloat = 12, l: CGFloat = 16, xl: CGFloat = 24
+    }
+    enum Icon {
+        static let row: CGFloat = 29, tile: CGFloat = 36, logo: CGFloat = 64, header: CGFloat = 84
+    }
+    enum Size {
+        static let segment: CGFloat = 36       // 列表页分段控件
+        static let segmentInRow: CGFloat = 32  // 详情页「允许/禁止」行内分段控件（最小高度）
+        static let button: CGFloat = 44
+    }
+    enum Font {
+        static var heroTitle: UIFont { LHFont.scaled(26, .bold, style: .title1) }
+        static var pageTitle: UIFont { LHFont.scaled(22, .bold, style: .title2) }
+        static var rowTitle: UIFont { LHFont.body() }
+        static var tileTitle: UIFont { LHFont.scaled(15, .semibold, style: .subheadline) }
+        static var subtitle: UIFont { LHFont.scaled(13, .regular, style: .footnote) }
+        static var chip: UIFont { LHFont.scaled(12, .semibold, style: .caption1) }
+        static var emptyTitle: UIFont { LHFont.scaled(17, .semibold, style: .headline) }
+    }
+    enum Chip {
+        static let insets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
+        static let backgroundAlpha: CGFloat = 0.14
+
+        /// 列表状态、详情徽章、版本号共用的胶囊样式（头图上的白色胶囊属于头图视觉，保持原样）。
+        static func style(_ label: PaddedLabel, color: UIColor, font: UIFont = LH.Font.chip) {
+            label.insets = insets
+            label.font = font
+            label.lhAdjustsFontForContentSize()
+            label.textColor = color
+            label.backgroundColor = color.withAlphaComponent(backgroundAlpha)
+        }
+    }
+    enum Color {
+        static var accent: UIColor { .lhAccent }
+        /// 开关保持系统绿（与系统设置一致），不改 onTintColor。
+        /// 胶囊上的红字：浅色模式用更深的红，提高 12pt 小字在浅红底上的对比度。
+        static var dangerText: UIColor {
+            if #available(iOS 13.0, *) {
+                return UIColor { $0.userInterfaceStyle == .dark ? .systemRed : UIColor(lhHex: 0xC4281C) }
+            }
+            return UIColor(lhHex: 0xC4281C)
+        }
     }
 }
 
@@ -681,7 +871,7 @@ final class StatusHeroCell: UITableViewCell {
         selectionStyle = .none
         backgroundColor = .clear
         card.translatesAutoresizingMaskIntoConstraints = false
-        card.layer.cornerRadius = 22
+        card.layer.cornerRadius = LH.Radius.hero
         if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
         card.clipsToBounds = true
         card.gradientLayer.colors = [UIColor(lhHex: 0x9B4FE9).cgColor, UIColor(lhHex: 0x6A55EE).cgColor, UIColor(lhHex: 0x2D5BEC).cgColor]
@@ -695,7 +885,7 @@ final class StatusHeroCell: UITableViewCell {
         logoView.translatesAutoresizingMaskIntoConstraints = false
         logoView.image = UIImage(named: "LibhookerLogo")
         logoView.contentMode = .scaleAspectFill
-        logoView.layer.cornerRadius = 14
+        logoView.layer.cornerRadius = LH.Radius.icon(LH.Icon.logo)
         if #available(iOS 13.0, *) { logoView.layer.cornerCurve = .continuous }
         logoView.clipsToBounds = true
         logoView.layer.borderWidth = 1
@@ -709,7 +899,7 @@ final class StatusHeroCell: UITableViewCell {
         logoShadow.addSubview(logoView)
 
         titleLabel.text = "libhooker"
-        titleLabel.font = LHFont.scaled(26, .bold)
+        titleLabel.font = LH.Font.heroTitle
         titleLabel.textColor = .white
         titleLabel.textAlignment = .center
         titleLabel.lhAdjustsFontForContentSize()
@@ -755,8 +945,8 @@ final class StatusHeroCell: UITableViewCell {
             glow.heightAnchor.constraint(equalToConstant: 220),
             glow.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: 60),
             glow.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: 80),
-            logoShadow.widthAnchor.constraint(equalToConstant: 62),
-            logoShadow.heightAnchor.constraint(equalToConstant: 62),
+            logoShadow.widthAnchor.constraint(equalToConstant: LH.Icon.logo),
+            logoShadow.heightAnchor.constraint(equalToConstant: LH.Icon.logo),
             logoView.leadingAnchor.constraint(equalTo: logoShadow.leadingAnchor),
             logoView.trailingAnchor.constraint(equalTo: logoShadow.trailingAnchor),
             logoView.topAnchor.constraint(equalTo: logoShadow.topAnchor),
@@ -786,6 +976,10 @@ final class StatusHeroCell: UITableViewCell {
         jailbreakChip.isHidden = jailbreak.isEmpty
         card.alpha = 1
         logoView.alpha = enabled ? 1 : 0.75
+        // 1.5.8：VoiceOver 把整张头图读成一句，而不是四个胶囊四个焦点。
+        isAccessibilityElement = true
+        accessibilityLabel = ["libhooker", version, String(localizationKey: enabled ? "Injecting" : "Injection Off"), jailbreak, system]
+            .filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -802,8 +996,10 @@ final class ToggleTilesCell: UITableViewCell {
         selectionStyle = .none
         backgroundColor = .clear
         let row = UIStackView(arrangedSubviews: [tweaks, web])
-        row.spacing = 12
+        row.spacing = LH.Space.m
         row.distribution = .fillEqually
+        tilesRow = row
+        updateAxis()
         row.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(row)
         NSLayoutConstraint.activate([
@@ -817,6 +1013,18 @@ final class ToggleTilesCell: UITableViewCell {
     }
 
     func reload() { tweaks.reload(); web.reload() }
+
+    private weak var tilesRow: UIStackView?
+
+    /// 1.5.8：辅助功能字号下两张卡片上下排列，不再挤成一团。
+    private func updateAxis() {
+        tilesRow?.axis = traitCollection.preferredContentSizeCategory.isAccessibilityCategory ? .vertical : .horizontal
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory { updateAxis() }
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -890,18 +1098,18 @@ final class ToggleTile: UIView, UIGestureRecognizerDelegate {
         spokenTitle = String(localizationKey: title) + ", " + String(localizationKey: subtitle)
         super.init(frame: .zero)
         if #available(iOS 13.0, *) { backgroundColor = .secondarySystemGroupedBackground } else { backgroundColor = .white }
-        layer.cornerRadius = 20
+        layer.cornerRadius = LH.Radius.card
         if #available(iOS 13.0, *) { layer.cornerCurve = .continuous }
-        // 小图标统一渲染为品牌紫渐变（只有 .systemRed 走红色），参数写明实际颜色。
-        let icon = UIImageView(image: SettingsIcon.make([symbol], color: SettingsIcon.brandTop, side: 34, corner: 10))
+        // 小图标统一渲染为品牌紫渐变。
+        let icon = UIImageView(image: SettingsIcon.make([symbol], tint: .brand, side: LH.Icon.tile))
         let titleLabel = UILabel()
         titleLabel.text = String(localizationKey: title)
-        titleLabel.font = LHFont.scaled(15, .semibold)
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.8
+        titleLabel.font = LH.Font.tileTitle
+        titleLabel.numberOfLines = 0   // 1.5.8：不再与动态字体一起自动缩字
         titleLabel.lhAdjustsFontForContentSize()
         let subLabel = UILabel()
         subLabel.text = String(localizationKey: subtitle)
+        subLabel.numberOfLines = 0
         subLabel.font = LHFont.scaled(12, .regular)
         subLabel.textColor = .lhSecondaryLabel
         subLabel.lhAdjustsFontForContentSize()
@@ -911,19 +1119,19 @@ final class ToggleTile: UIView, UIGestureRecognizerDelegate {
             addSubview(v)
         }
         NSLayoutConstraint.activate([
-            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 14),
-            icon.topAnchor.constraint(equalTo: topAnchor, constant: 14),
-            icon.widthAnchor.constraint(equalToConstant: 34),
-            icon.heightAnchor.constraint(equalToConstant: 34),
-            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            icon.leadingAnchor.constraint(equalTo: leadingAnchor, constant: LH.Space.l),
+            icon.topAnchor.constraint(equalTo: topAnchor, constant: LH.Space.l),
+            icon.widthAnchor.constraint(equalToConstant: LH.Icon.tile),
+            icon.heightAnchor.constraint(equalToConstant: LH.Icon.tile),
+            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -LH.Space.m),
             toggle.centerYAnchor.constraint(equalTo: icon.centerYAnchor),
             titleLabel.leadingAnchor.constraint(equalTo: icon.leadingAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
-            titleLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: 10),
+            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -LH.Space.m),
+            titleLabel.topAnchor.constraint(equalTo: icon.bottomAnchor, constant: LH.Space.m),
             subLabel.leadingAnchor.constraint(equalTo: icon.leadingAnchor),
-            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
+            subLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -LH.Space.m),
             subLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
-            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -14)
+            subLabel.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -LH.Space.l)
         ])
         // 1.5.7：整张卡片可点；无障碍合并为一个元素，读作「插件, 所有进程, 开」。
         let tap = UITapGestureRecognizer(target: self, action: #selector(tileTapped))
@@ -958,6 +1166,38 @@ final class ToggleTile: UIView, UIGestureRecognizerDelegate {
     }
 
     @objc private func tileTapped() { flip() }
+
+    // 1.5.8：按下卡片（开关以外的区域）时轻微缩小变暗，松手恢复。
+    private var pressed = false
+    private func setPressed(_ value: Bool) {
+        guard pressed != value else { return }
+        pressed = value
+        UIView.animate(withDuration: value ? 0.1 : 0.2, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: {
+            self.transform = value ? CGAffineTransform(scaleX: 0.97, y: 0.97) : .identity
+            self.alpha = value ? 0.85 : 1
+        })
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesBegan(touches, with: event)
+        guard let touch = touches.first, !(touch.view?.isDescendant(of: toggle) ?? false), toggle.isEnabled else { return }
+        var view: UIView? = self
+        while let current = view {
+            if !current.isUserInteractionEnabled { return }
+            view = current.superview
+        }
+        setPressed(true)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        setPressed(false)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        setPressed(false)
+    }
 
     /// 与直接拨动开关走同一个保存路径 changed()；所在单元格被禁用（设置未就绪）时不响应。
     @discardableResult private func flip() -> Bool {
@@ -1027,10 +1267,10 @@ final class ProcessHeaderView: UIView {
         super.init(frame: frame)
         iconView.translatesAutoresizingMaskIntoConstraints = false
         iconView.contentMode = .scaleAspectFit
-        iconView.layer.cornerRadius = 19
+        iconView.layer.cornerRadius = LH.Radius.icon(LH.Icon.header)
         if #available(iOS 13.0, *) { iconView.layer.cornerCurve = .continuous }
         iconView.clipsToBounds = true
-        nameLabel.font = LHFont.scaled(22, .bold, style: .title2)
+        nameLabel.font = LH.Font.pageTitle
         nameLabel.textAlignment = .center
         nameLabel.adjustsFontSizeToFitWidth = true
         nameLabel.minimumScaleFactor = 0.7
@@ -1040,9 +1280,7 @@ final class ProcessHeaderView: UIView {
         idLabel.textAlignment = .center
         idLabel.lineBreakMode = .byTruncatingMiddle
         idLabel.lhAdjustsFontForContentSize()
-        badge.font = LHFont.scaled(12, .semibold, style: .caption1)
-        badge.insets = UIEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-        badge.lhAdjustsFontForContentSize()
+        LH.Chip.style(badge, color: .lhAccent)
         let stack = UIStackView(arrangedSubviews: [iconView, nameLabel, idLabel, badge])
         stack.axis = .vertical
         stack.alignment = .center
@@ -1054,8 +1292,8 @@ final class ProcessHeaderView: UIView {
         let stackBottom = stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12)
         stackBottom.priority = UILayoutPriority(999)   // 自适应前的临时 frame 偏矮时不报约束冲突
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 84),
-            iconView.heightAnchor.constraint(equalToConstant: 84),
+            iconView.widthAnchor.constraint(equalToConstant: LH.Icon.header),
+            iconView.heightAnchor.constraint(equalToConstant: LH.Icon.header),
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: safeAreaLayoutGuide.leadingAnchor, constant: 20),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: safeAreaLayoutGuide.trailingAnchor, constant: -20),
             stack.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -1070,22 +1308,22 @@ final class ProcessHeaderView: UIView {
         idLabel.text = !service.bundle.isEmpty ? service.bundle : (service.path.isEmpty ? nil : service.path)
         idLabel.isHidden = idLabel.text == nil
         badge.text = badgeText
-        badge.textColor = badgeColor
-        badge.backgroundColor = badgeColor.withAlphaComponent(0.15)
+        LH.Chip.style(badge, color: badgeColor)
         let fallback: UIImage?
         if service.bundle.isEmpty && service.path.isEmpty {
-            fallback = SettingsIcon.make(["slider.horizontal.3"], color: .systemGray, side: 84, corner: 19, pointSize: 36, glyph: 16)
+            fallback = SettingsIcon.make(["slider.horizontal.3"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         } else if service.bundle.isEmpty {
-            fallback = SettingsIcon.make(["gearshape.2.fill", "gear"], color: .systemOrange, side: 84, corner: 19, pointSize: 36, glyph: 16)
+            fallback = SettingsIcon.make(["gearshape.2.fill", "gear"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         } else {
-            fallback = SettingsIcon.make(["app.fill", "square.fill"], color: .systemIndigo, side: 84, corner: 19, pointSize: 36, glyph: 16)
+            fallback = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         }
         iconView.image = AppIconLoader.cached(service.bundle) ?? fallback
         if !service.bundle.isEmpty, AppIconLoader.cached(service.bundle) == nil {
             let bundle = service.bundle
             AppIconLoader.load(bundle) { [weak self] image in
                 guard let self = self, let image = image, self.idLabel.text == bundle else { return }
-                self.iconView.image = image
+                UIView.transition(with: self.iconView, duration: 0.15, options: .transitionCrossDissolve,
+                                  animations: { self.iconView.image = image })
             }
         }
     }
@@ -1166,7 +1404,7 @@ final class CreditsViewController: UIViewController {
         view.addSubview(dimView)
 
         card.backgroundColor = Self.cardColor
-        card.layer.cornerRadius = 20
+        card.layer.cornerRadius = LH.Radius.card
         if #available(iOS 13.0, *) { card.layer.cornerCurve = .continuous }
         card.layer.shadowColor = UIColor.black.cgColor
         card.layer.shadowOpacity = 0.18
@@ -1179,7 +1417,7 @@ final class CreditsViewController: UIViewController {
         // 顶部：64pt libhooker 图标（与首页头图同一张图、同样 squircle 裁切），带轻微阴影。
         let logo = UIImageView(image: UIImage(named: "LibhookerLogo"))
         logo.contentMode = .scaleAspectFill
-        logo.layer.cornerRadius = 15
+        logo.layer.cornerRadius = LH.Radius.icon(LH.Icon.logo)
         if #available(iOS 13.0, *) { logo.layer.cornerCurve = .continuous }
         logo.clipsToBounds = true
         logo.translatesAutoresizingMaskIntoConstraints = false
@@ -1203,18 +1441,14 @@ final class CreditsViewController: UIViewController {
 
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let versionChip = PaddedLabel()
-        versionChip.insets = UIEdgeInsets(top: 4, left: 9, bottom: 4, right: 9)
-        versionChip.font = LHFont.monoDigits(13, .semibold)
-        versionChip.lhAdjustsFontForContentSize()
+        LH.Chip.style(versionChip, color: .lhAccent, font: LHFont.monoDigits(13, .semibold))
         versionChip.text = String(localizationKey: "Version") + " " + version
-        versionChip.textColor = .lhAccent
-        versionChip.backgroundColor = UIColor.lhAccent.withAlphaComponent(0.16)
         versionChip.isHidden = version.isEmpty
 
         // 内嵌分组：两行纯文字（角色在上、名字在下），右侧小箭头，整行可点。
         let group = UIView()
         group.backgroundColor = Self.groupColor
-        group.layer.cornerRadius = 12
+        group.layer.cornerRadius = LH.Radius.inset
         if #available(iOS 13.0, *) { group.layer.cornerCurve = .continuous }
         group.clipsToBounds = true
         let rows = [
@@ -1239,7 +1473,7 @@ final class CreditsViewController: UIViewController {
         okButton.titleLabel?.font = LHFont.scaled(17, .semibold)
         okButton.titleLabel?.lhAdjustsFontForContentSize()
         okButton.backgroundColor = .lhAccent
-        okButton.layer.cornerRadius = 22
+        okButton.layer.cornerRadius = LH.Size.button / 2
         okButton.translatesAutoresizingMaskIntoConstraints = false
         okButton.addTarget(self, action: #selector(close), for: .touchUpInside)
 
@@ -1290,11 +1524,11 @@ final class CreditsViewController: UIViewController {
             okButton.topAnchor.constraint(equalTo: scroll.bottomAnchor, constant: 24),
             okButton.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 24),
             okButton.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -24),
-            okButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            okButton.heightAnchor.constraint(greaterThanOrEqualToConstant: LH.Size.button),
             okButton.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -24),
 
-            logoShadow.widthAnchor.constraint(equalToConstant: 64),
-            logoShadow.heightAnchor.constraint(equalToConstant: 64),
+            logoShadow.widthAnchor.constraint(equalToConstant: LH.Icon.logo),
+            logoShadow.heightAnchor.constraint(equalToConstant: LH.Icon.logo),
             logo.leadingAnchor.constraint(equalTo: logoShadow.leadingAnchor),
             logo.trailingAnchor.constraint(equalTo: logoShadow.trailingAnchor),
             logo.topAnchor.constraint(equalTo: logoShadow.topAnchor),

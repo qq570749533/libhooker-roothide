@@ -11,6 +11,12 @@ import UIKit
 struct TweakConfig {
     let name: String // Exact filename, including .dylib, is the engine key.
     var state: Bool
+
+    /// 1.5.8：只用于显示和排序——去掉前导/尾随空白（如 " Crane.dylib"）和 .dylib；保存仍用原始文件名。
+    var displayName: String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
+    }
 }
 
 class ConfigViewController: UITableViewController {
@@ -24,6 +30,10 @@ class ConfigViewController: UITableViewController {
     private var tweakListError: String?
     private var preferencesReady = false
     private var loading = false
+    /// 1.5.8：已经用内存中的设置展示过一次。之后的后台刷新不再整页灰显、不禁用编辑
+    /// （LHUserDefaults 的读取按 generation 防护，保存之后开始的旧读取不会覆盖保存）。
+    private var hasShownSnapshot = false
+    private var isInteractive: Bool { preferencesReady && (!loading || hasShownSnapshot) }
     private var refreshPending = false
     private var lastCompletedRefresh: TimeInterval = 0
     private var foregroundObserver: NSObjectProtocol?
@@ -38,6 +48,8 @@ class ConfigViewController: UITableViewController {
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
+        // 1.5.8：颜色都是动态色，只有字号变化才需要重排（进后台时系统的深浅色快照不再触发两次刷新）。
+        guard traitCollection.preferredContentSizeCategory != previousTraitCollection?.preferredContentSizeCategory else { return }
         titleLabel.sizeToFit()
         view.setNeedsLayout()
         tableView.reloadData()
@@ -65,6 +77,16 @@ class ConfigViewController: UITableViewController {
             navigationItem.titleView = titleLabel
             tableView.tableHeaderView = headerView
             updateHeader()
+        }
+        tableView.register(SettingsSwitchTableViewCell.self, forCellReuseIdentifier: "SwitchCell")
+        tableView.register(SegmentedCell.self, forCellReuseIdentifier: "SegmentedCell")
+        tableView.register(ConfigSwitch.self, forCellReuseIdentifier: "TweakCell")
+        tableView.register(TweakFooterView.self, forHeaderFooterViewReuseIdentifier: "TweakFooter")
+        // 1.5.8：设置已在首页读过时直接用内存快照展示，不再每次进入先整页灰显再恢复。
+        if LHUserDefaults.standard.hasLoaded, LHUserDefaults.standard.lastError == nil {
+            preferencesReady = true
+            applySnapshot()
+            hasShownSnapshot = true
         }
         refreshControl = UIRefreshControl()
         refreshControl?.addTarget(self, action: #selector(fetchFromPull), for: .valueChanged)
@@ -100,8 +122,8 @@ class ConfigViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        cell.isUserInteractionEnabled = preferencesReady && !loading
-        cell.contentView.alpha = preferencesReady && !loading ? 1 : 0.5
+        cell.isUserInteractionEnabled = isInteractive
+        cell.contentView.alpha = isInteractive ? 1 : 0.5
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
     }
 
@@ -141,6 +163,10 @@ class ConfigViewController: UITableViewController {
         guard navigationItem.titleView === titleLabel else { return }
         let headerBottom = headerView.frame.maxY - tableView.contentOffset.y - tableView.adjustedContentInset.top
         titleLabel.alpha = max(0, min(1, (40 - headerBottom) / 40))
+        // 1.5.8：长名称不再压到右上角按钮，标题最宽为屏宽的一半（截断显示）。
+        let fit = titleLabel.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: 44)).width
+        let width = min(fit, view.bounds.width * 0.5)
+        if abs(titleLabel.frame.width - width) > 0.5 { titleLabel.frame.size.width = width }
     }
 
     private func updateHeader() {
@@ -148,7 +174,7 @@ class ConfigViewController: UITableViewController {
         let text: String
         let color: UIColor
         if !enableTweaks {
-            text = String(localizationKey: "Tweaks Off"); color = .systemRed
+            text = String(localizationKey: "Tweaks Off"); color = LH.Color.dangerText
         } else if customConfig {
             text = String(localizationKey: allowDeny == 0 ? "Custom · Allow" : "Custom · Deny"); color = .lhAccent
         } else if service.bundle.isEmpty && service.path.isEmpty {
@@ -168,20 +194,20 @@ class ConfigViewController: UITableViewController {
         return String(format: String(localizationKey: "Tweaks · %d/%d selected"), selected, tweaksList.count)
     }
 
-    @objc private func enablePressed(sender: UISwitch) {
-        guard preferencesReady && !loading else { return }
-        enableTweaks = sender.isOn
+    private func enablePressed(_ isOn: Bool) {
+        guard isInteractive else { return }
+        enableTweaks = isOn
         save()
     }
 
-    @objc private func overrideConfigPressed(sender: UISwitch) {
-        guard preferencesReady && !loading else { return }
-        customConfig = sender.isOn
+    private func overrideConfigPressed(_ isOn: Bool) {
+        guard isInteractive else { return }
+        customConfig = isOn
         save()
     }
 
     @objc private func useInheritedConfiguration() {
-        guard preferencesReady && !loading, let service = launchService else { return }
+        guard isInteractive, let service = launchService else { return }
         let alert = UIAlertController(title: String(localizationKey: "Use Inherited Configuration"),
                                       message: String(localizationKey: "Remove this process override and use the next matching path or default record."),
                                       preferredStyle: .alert)
@@ -189,58 +215,53 @@ class ConfigViewController: UITableViewController {
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
             defaults.setProcessConfiguration(nil, bundle: service.bundle, path: service.path)
+            Haptics.warning()
             if !defaults.synchronize() { self.showPreferenceError() }
             self.applySnapshot()
-            self.tableView.reloadData()
+            self.applyStateInPlace()   // 1.5.8：开关/分区带动画过渡，不整表硬切
         })
         alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(alert, animated: true)
     }
 
+    // 1.5.8：注册后复用单元格（以前每次 new），回调用闭包并在 prepareForReuse 清空。
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        if indexPath.section == 0 {
-            let cell = SettingsSwitchTableViewCell()
-            cell.textLabel?.text = String(localizationKey: "Enable Tweaks")
-            cell.imageView?.image = SettingsIcon.make(["bolt.fill"], color: .systemGreen)
+        if indexPath.section == 0 || (indexPath.section == 1 && indexPath.row == 0) {
+            let cell = tableView.dequeueReusableCell(withIdentifier: "SwitchCell", for: indexPath) as! SettingsSwitchTableViewCell
+            let enable = indexPath.section == 0
+            cell.textLabel?.text = String(localizationKey: enable ? "Enable Tweaks" : "Custom Tweak Selection")
+            cell.imageView?.image = enable ? SettingsIcon.make(["bolt.fill"], tint: .brand)
+                                           : SettingsIcon.make(["checklist", "list.bullet"], tint: .brand)
             cell.textLabel?.textColor = ThemeManager.labelColour
             cell.backgroundColor = ThemeManager.backgroundColour
-            cell.control.isOn = enableTweaks
-            cell.control.addTarget(self, action: #selector(enablePressed(sender:)), for: .valueChanged)
+            cell.control.lhSetOn(enable ? enableTweaks : customConfig, animated: false)
+            cell.onChange = { [weak self] isOn in
+                if enable { self?.enablePressed(isOn) } else { self?.overrideConfigPressed(isOn) }
+            }
             return cell
         }
         if indexPath.section == 1 {
-            if indexPath.row == 0 {
-                let cell = SettingsSwitchTableViewCell()
-                cell.textLabel?.text = String(localizationKey: "Custom Tweak Selection")
-                cell.imageView?.image = SettingsIcon.make(["checklist", "list.bullet"], color: .systemBlue)
-                cell.textLabel?.textColor = ThemeManager.labelColour
-                cell.backgroundColor = ThemeManager.backgroundColour
-                cell.control.isOn = customConfig
-                cell.control.addTarget(self, action: #selector(overrideConfigPressed(sender:)), for: .valueChanged)
-                return cell
-            }
-            let cell = SegmentedCell()
+            let cell = tableView.dequeueReusableCell(withIdentifier: "SegmentedCell", for: indexPath) as! SegmentedCell
             cell.keys = [String(localizationKey: "Allow (0)"), String(localizationKey: "Deny (1)")]
-            cell.segment.selectedSegmentIndex = min(max(allowDeny, 0), 1)
+            let index = min(max(allowDeny, 0), 1)
+            if cell.segment.selectedSegmentIndex != index { cell.segment.selectedSegmentIndex = index }
             cell.backgroundColor = ThemeManager.backgroundColour
             cell.saveFunc = { [weak self] index in
-                guard let self = self, self.preferencesReady && !self.loading, (0...1).contains(index) else { return }
+                guard let self = self, self.isInteractive, (0...1).contains(index) else { return }
                 self.allowDeny = index
                 self.save()
             }
             return cell
         }
-        let cell = ConfigSwitch()
+        let cell = tableView.dequeueReusableCell(withIdentifier: "TweakCell", for: indexPath) as! ConfigSwitch
         let tweak = tweaksList[indexPath.row]
-        cell.textLabel?.text = tweak.name.hasSuffix(".dylib") ? String(tweak.name.dropLast(6)) : tweak.name
-        cell.imageView?.image = SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"],
-                                                  color: tweak.state ? .systemPurple : .systemGray)
+        cell.textLabel?.text = tweak.displayName
+        cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
         cell.textLabel?.textColor = ThemeManager.labelColour
-        cell.textLabel?.adjustsFontSizeToFitWidth = true
-        cell.control.isOn = tweak.state
+        cell.control.lhSetOn(tweak.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
         cell.saveFunc = { [weak self] state in
-            guard let self = self, self.preferencesReady && !self.loading,
+            guard let self = self, self.isInteractive,
                   let index = self.tweaksList.firstIndex(where: { $0.name == tweak.name }) else { return }
             self.tweaksList[index].state = state
             self.save()
@@ -248,10 +269,33 @@ class ConfigViewController: UITableViewController {
         return cell
     }
 
+    /// 1.5.8：插件行图标——选中品牌紫，未选中灰（以前颜色参数被忽略，全是紫色）。
+    private static func tweakIcon(selected: Bool) -> UIImage? {
+        SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"], tint: selected ? .brand : .muted)
+    }
+
+    /// 允许模式且一个插件都没选：此进程不会加载任何插件，橙色提示。
+    private var allowsNothing: Bool { enableTweaks && customConfig && allowDeny == 0 && !tweaksList.contains { $0.state } }
+
+    private var tweakFooter: (text: String, warning: Bool)? {
+        if tweaksList.isEmpty {
+            return (String(localizationKey: "No tweak dylibs were found. An empty Allow list permits no tweaks."), false)
+        }
+        if allowsNothing { return (String(localizationKey: "Allow mode with no tweaks selected: this process will load no tweaks."), true) }
+        return nil
+    }
+
+    override func tableView(_ tableView: UITableView, viewForFooterInSection section: Int) -> UIView? {
+        guard section == 2 else { return nil }
+        let footer = tableView.dequeueReusableHeaderFooterView(withIdentifier: "TweakFooter") as? TweakFooterView
+        footer?.configure(tweakFooter)
+        return footer
+    }
+
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         switch section {
         case 0:
-            if loading { return String(localizationKey: "Loading settings…") }
+            if loading && !hasShownSnapshot { return String(localizationKey: "Loading settings…") }
             if let error = LHUserDefaults.standard.lastError {
                 return String(localizationKey: "Pull to refresh and retry reading settings.") + "\n" + error.localizedDescription
             }
@@ -261,7 +305,7 @@ class ConfigViewController: UITableViewController {
             if let error = tweakListError { help += "\n\n" + error }
             return help
         case 2:
-            return tweaksList.isEmpty ? String(localizationKey: "No tweak dylibs were found. An empty Allow list permits no tweaks.") : nil
+            return nil   // 1.5.8：由 viewForFooterInSection 的 TweakFooterView 显示（支持橙色提示与就地更新）
         default: return nil
         }
     }
@@ -287,7 +331,15 @@ class ConfigViewController: UITableViewController {
             self.navigationItem.rightBarButtonItem?.isEnabled = self.preferencesReady
             self.refreshControl?.endRefreshing()
             self.applySnapshot()
-            self.tableView.reloadData()
+            if self.hasShownSnapshot {
+                // 已在展示：就地同步（行数变化时 applyStateInPlace 自己退回 reloadData）。
+                self.applyStateInPlace()
+            } else {
+                self.hasShownSnapshot = self.preferencesReady
+                // 首次读完：灰显 → 正常用 0.2s 交叉淡入，而不是硬切。
+                UIView.transition(with: self.tableView, duration: 0.2, options: .transitionCrossDissolve,
+                                  animations: { self.tableView.reloadData() })
+            }
         }
         LHUserDefaults.standard.reloadAsync { [weak self] success in
             if success { self?.preferencesReady = true }
@@ -328,12 +380,15 @@ class ConfigViewController: UITableViewController {
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
-            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            .sorted {
+                let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
+                return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
+            }
         if isViewLoaded { updateHeader() }
     }
 
     private func save() {
-        guard preferencesReady && !loading, let service = launchService else { return }
+        guard isInteractive, let service = launchService else { return }
         var record = currentRecord
         record["enableTweaks"] = enableTweaks
         record["customConfig"] = customConfig
@@ -382,12 +437,16 @@ class ConfigViewController: UITableViewController {
                 tableView.deleteSections(IndexSet(integer: 2), with: .fade)
             }
             tableView.endUpdates()
+            // 插入/删除后原来的首末行不会再走 willDisplay，圆角按新的行数重新套一次。
+            for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+                if let cell = tableView.cellForRow(at: indexPath) { RoundedGroup.apply(to: cell, at: indexPath, in: tableView) }
+            }
         }
         for indexPath in tableView.indexPathsForVisibleRows ?? [] {
             guard let cell = tableView.cellForRow(at: indexPath) else { continue }
             switch (indexPath.section, indexPath.row) {
-            case (0, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks)
-            case (1, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(customConfig)
+            case (0, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(enableTweaks, animated: true)
+            case (1, 0): (cell as? SettingsSwitchTableViewCell)?.control.lhSetOn(customConfig, animated: true)
             case (1, 1):
                 if let segment = (cell as? SegmentedCell)?.segment, segment.selectedSegmentIndex != allowDeny {
                     segment.selectedSegmentIndex = allowDeny
@@ -395,9 +454,8 @@ class ConfigViewController: UITableViewController {
             case (2, let row) where row < tweaksList.count:
                 guard let switchCell = cell as? ConfigSwitch else { continue }
                 let state = tweaksList[row].state
-                switchCell.control.lhSetOn(state)
-                switchCell.imageView?.image = SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"],
-                                                          color: state ? .systemPurple : .systemGray)
+                switchCell.control.lhSetOn(state, animated: true)
+                switchCell.imageView?.image = Self.tweakIcon(selected: state)
             default: break
             }
         }
@@ -405,14 +463,57 @@ class ConfigViewController: UITableViewController {
            let title = self.tableView(tableView, titleForHeaderInSection: 2) {
             header.lhSetTitle(title)
         }
+        if numberOfSections(in: tableView) > 2, let footer = tableView.footerView(forSection: 2) as? TweakFooterView,
+           footer.configure(tweakFooter) {
+            // 提示出现/消失时只重新测量高度（不重建单元格，开关动画不受影响）。
+            tableView.beginUpdates()
+            tableView.endUpdates()
+        }
     }
 }
 
 extension UISwitch {
-    /// 1.5.8：值相同不动；用户正在拖动时不覆盖；否则用系统滑动动画切换。
-    func lhSetOn(_ value: Bool) {
+    /// 1.5.8：值相同不动；用户正在拖动时不覆盖；否则（在窗口内时）用系统滑动动画切换。
+    func lhSetOn(_ value: Bool, animated: Bool) {
         guard isOn != value, !isTracking else { return }
-        setOn(value, animated: window != nil)
+        setOn(value, animated: animated && window != nil)
+    }
+}
+
+/// 1.5.8：插件分区脚注。普通说明用次要文字色，「允许模式未选插件」用橙色；可就地改文字。
+final class TweakFooterView: UITableViewHeaderFooterView {
+    private let label = UILabel()
+    private var current: String?
+    private var isWarning = false
+
+    override init(reuseIdentifier: String?) {
+        super.init(reuseIdentifier: reuseIdentifier)
+        label.numberOfLines = 0
+        label.font = LHFont.footnote()
+        label.lhAdjustsFontForContentSize()
+        label.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(label)
+        let bottom = label.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -LH.Space.s)
+        bottom.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            label.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            label.topAnchor.constraint(equalTo: contentView.topAnchor, constant: LH.Space.s),
+            bottom
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    /// 返回文字是否有变化（需要重新测量高度）。
+    @discardableResult func configure(_ content: (text: String, warning: Bool)?) -> Bool {
+        let changed = current != content?.text || isWarning != (content?.warning ?? false)
+        current = content?.text
+        isWarning = content?.warning ?? false
+        label.text = content?.text
+        label.textColor = isWarning ? .systemOrange : .lhSecondaryLabel
+        label.isHidden = content == nil
+        return changed
     }
 }
 

@@ -103,3 +103,4 @@
 "Credits" = "作者";
 "Credits Original Author Role" = "libhooker 原作者";
 "Credits Configurator Role" = "Configurator 移植与维护";
+"Allow mode with no tweaks selected: this process will load no tweaks." = "允许模式下未选择任何插件：此进程将不加载任何插件。";

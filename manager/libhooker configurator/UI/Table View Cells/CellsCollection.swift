@@ -8,33 +8,69 @@
 //  After all, why shouldn't I just copy this out of Sileo
 import UIKit
 
-class SettingsSwitchTableViewCell: UITableViewCell {
-    
-    public var control: UISwitch = UISwitch()
+/// 1.5.8：所有开关行的基类。开关作为 accessoryView（不再手写约束，长标题不会钻到开关下面，RTL/iPad 边距由系统处理）；
+/// VoiceOver 把标题和开关合成一个元素（读作「标题, 开关, 开」，双击切换）。
+class LHSwitchCell: UITableViewCell {
+    public let control = UISwitch()
 
-    weak var presentVC: UIViewController?
-
-    var defaultKey: String? {
-        didSet {
-            if let key = defaultKey { control.isOn = LHUserDefaults.standard.bool(forKey: key) }
-        }
-    }
-    
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        
-        self.selectionStyle = .none
-        self.contentView.addSubview(control)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.centerYAnchor.constraint(equalTo: self.centerYAnchor).isActive = true
-        control.trailingAnchor.constraint(equalTo: self.layoutMarginsGuide.trailingAnchor).isActive = true
+        selectionStyle = .none
+        accessoryView = control
+        textLabel?.font = LHFont.body()
+        textLabel?.lhAdjustsFontForContentSize()
+        isAccessibilityElement = true
+    }
+
+    override var accessibilityLabel: String? {
+        get { textLabel?.text }
+        set { }
+    }
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { control.accessibilityTraits }
+        set { }
+    }
+    override var accessibilityValue: String? {
+        get { control.accessibilityValue }
+        set { }
+    }
+    override func accessibilityActivate() -> Bool {
+        guard control.isEnabled, isUserInteractionEnabled else { return false }
+        control.setOn(!control.isOn, animated: true)
+        control.sendActions(for: .valueChanged)
+        return true
+    }
+}
+
+class SettingsSwitchTableViewCell: LHSwitchCell {
+    weak var presentVC: UIViewController?
+    /// 1.5.8：无 defaultKey 时（详情页）用闭包回调，复用时在 prepareForReuse 清空，不再从外部 addTarget。
+    var onChange: ((Bool) -> Void)?
+
+    var defaultKey: String? {
+        didSet {
+            if let key = defaultKey { control.isOn = LHUserDefaults.standard.bool(forKey: key) }
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
     }
-    
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        onChange = nil
+    }
+
     @objc private func didChange(sender: UISwitch!) {
         Haptics.selection()
         if let key = defaultKey {
@@ -45,13 +81,14 @@ class SettingsSwitchTableViewCell: UITableViewCell {
                 sender.setOn(LHUserDefaults.standard.bool(forKey: key), animated: true)   // 1.5.8：回滚也带动画
                 presentVC?.showPreferenceError()
             }
+        } else {
+            onChange?(sender.isOn)
         }
     }
 }
 
 #if !LHC_ROOTHIDE
-class TweaksEnabledSwitch: UITableViewCell {
-    private var control: UISwitch = UISwitch()
+class TweaksEnabledSwitch: LHSwitchCell {
     var presentVC: UIViewController?
 
     required init?(coder: NSCoder) {
@@ -60,17 +97,12 @@ class TweaksEnabledSwitch: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        
-        self.selectionStyle = .none
-        self.contentView.addSubview(control)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.centerYAnchor.constraint(equalTo: self.centerYAnchor).isActive = true
-        control.trailingAnchor.constraint(equalTo: self.layoutMarginsGuide.trailingAnchor).isActive = true
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
         control.isOn = !FileManager.default.fileExists(atPath: "/.disable_tweakinject")
     }
     
     @objc private func didChange(sender: UISwitch!) {
+        Haptics.selection()
         if control.isOn {
             enableTweaks()
         } else {
@@ -89,8 +121,7 @@ class TweaksEnabledSwitch: UITableViewCell {
     }
 }
 
-class OldABIEnabledSwitch: UITableViewCell {
-    private var control: UISwitch = UISwitch()
+class OldABIEnabledSwitch: LHSwitchCell {
     var presentVC: UIViewController?
 
     required init?(coder: NSCoder) {
@@ -99,17 +130,12 @@ class OldABIEnabledSwitch: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        
-        self.selectionStyle = .none
-        self.contentView.addSubview(control)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.centerYAnchor.constraint(equalTo: self.centerYAnchor).isActive = true
-        control.trailingAnchor.constraint(equalTo: self.layoutMarginsGuide.trailingAnchor).isActive = true
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
         control.isOn = !FileManager.default.fileExists(atPath: "/.libhooker_disableOldABI")
     }
     
     @objc private func didChange(sender: UISwitch!) {
+        Haptics.selection()
         if control.isOn {
             enableOldABI()
         } else {
@@ -130,8 +156,7 @@ class OldABIEnabledSwitch: UITableViewCell {
 
 #endif
 
-class ConfigSwitch: UITableViewCell {
-    public var control: UISwitch = UISwitch()
+class ConfigSwitch: LHSwitchCell {
     var saveFunc: ((_ state: Bool) -> Void)?
 
     required init?(coder: NSCoder) {
@@ -140,13 +165,15 @@ class ConfigSwitch: UITableViewCell {
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        
-        self.selectionStyle = .none
-        self.contentView.addSubview(control)
-        control.translatesAutoresizingMaskIntoConstraints = false
-        control.centerYAnchor.constraint(equalTo: self.centerYAnchor).isActive = true
-        control.trailingAnchor.constraint(equalTo: self.layoutMarginsGuide.trailingAnchor).isActive = true
+        // 1.5.8：长插件名不缩字，中间截断，整列字号一致。
+        textLabel?.adjustsFontSizeToFitWidth = false
+        textLabel?.lineBreakMode = .byTruncatingMiddle
         control.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        saveFunc = nil   // 自带的 didChange target 保留；外部回调只走 saveFunc
     }
     
     @objc private func didChange(sender: UISwitch!) {
@@ -160,6 +187,7 @@ class SegmentedCell: UITableViewCell {
     public var segment: UISegmentedControl = CapsuleSegmentedControl()   // 1.5.8：与列表页同一个胶囊分段控件
     var keys = [String]() {
         didSet {
+            guard keys != oldValue else { return }   // 1.5.8：标题不变时不重建分段（保留滑块状态）
             segment.removeAllSegments()
             for (index, key) in keys.enumerated() {
                 segment.insertSegment(withTitle: key, at: index, animated: false)
@@ -178,10 +206,22 @@ class SegmentedCell: UITableViewCell {
         self.selectionStyle = .none
         self.contentView.addSubview(segment)
         segment.translatesAutoresizingMaskIntoConstraints = false
-        segment.centerYAnchor.constraint(equalTo: self.centerYAnchor).isActive = true
-        segment.trailingAnchor.constraint(equalTo: self.layoutMarginsGuide.trailingAnchor, constant: 2.5).isActive = true
-        segment.leadingAnchor.constraint(equalTo: self.layoutMarginsGuide.leadingAnchor, constant: 2.5).isActive = true
+        // 1.5.8：挂在 contentView 的边距上，左右对称，上下有约束（大字号下行高自适应，不再被裁切）。
+        let g = contentView.layoutMarginsGuide
+        let height = segment.heightAnchor.constraint(greaterThanOrEqualToConstant: LH.Size.segmentInRow)
+        NSLayoutConstraint.activate([
+            segment.leadingAnchor.constraint(equalTo: g.leadingAnchor),
+            segment.trailingAnchor.constraint(equalTo: g.trailingAnchor),
+            segment.topAnchor.constraint(equalTo: g.topAnchor),
+            segment.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+            height
+        ])
         segment.addTarget(self, action: #selector(self.didChange(sender:)), for: .valueChanged)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        saveFunc = nil
     }
     
     @objc private func didChange(sender: UISegmentedControl!) {
