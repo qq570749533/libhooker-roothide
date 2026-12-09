@@ -1309,6 +1309,11 @@ final class ProcessHeaderView: UIView {
         idLabel.isHidden = idLabel.text == nil
         badge.text = badgeText
         LH.Chip.style(badge, color: badgeColor)
+        // SpringBoard 固定用主屏幕入口的房子图标，不取应用图标。
+        if service.path == LaunchService.SpringBoard.path && service.bundle == LaunchService.SpringBoard.bundle {
+            iconView.image = SettingsIcon.make(["house.fill"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
+            return
+        }
         let fallback: UIImage?
         if service.bundle.isEmpty && service.path.isEmpty {
             fallback = SettingsIcon.make(["slider.horizontal.3"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
