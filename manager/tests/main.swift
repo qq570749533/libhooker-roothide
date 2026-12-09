@@ -742,6 +742,22 @@ do {
                    "a page edit for the other mode is skipped")
     }
 
+    try test("turning-on-custom-selection-keeps-the-record") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        for (mode, file) in [(LHConfigMode.deny, ["configurationMode": 0, "tweakconfigs": ["default": ["enableTweaks": true]]] as [String: Any]),
+                             (LHConfigMode.allow, ["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+                                                   "bundles": ["a.app": ["enableTweaks": true]]]] as [String: Any])] {
+            try writePlist(file, to: url)
+            let store = LHUserDefaults(url: url)
+            store.setNormalizedProcessConfiguration(["enableTweaks": true, "customConfig": true, "allowDeny": 1,
+                                                     "tweakConfigs": ["A.dylib": false]], bundle: "a.app", path: "", mode: mode)
+            try expect(store.synchronize(), "saved")
+            let configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+            let record = (configs["bundles"] as? [String: Any])?["a.app"] as? [String: Any]
+            try expect(LHStrict.bool(record?["customConfig"]) == true, "custom selection with nothing chosen yet stays on (\(mode))")
+        }
+    }
+
     try test("bulk-allow-leaves-followers-to-their-host") { _ in
         let configs: [String: Any] = ["default": ["enableTweaks": false], "bundles": [
             "h.app.widget": LHProcessConfiguration.followRecord(host: "h.app")]]

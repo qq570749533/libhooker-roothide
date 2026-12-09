@@ -334,8 +334,13 @@ extension LHUserDefaults {
     /// uses the latest file (another writer may have added or removed the record it falls back to).
     func setNormalizedProcessConfiguration(_ record: [String: Any], bundle: String, path: String, mode: LHConfigMode) {
         updateActiveConfigs(in: mode) { configs in
-            let keep = LHProcessConfiguration.differsFromInherited(record, bundle: bundle, path: path,
-                                                                   configs: configs, allowlist: mode == .allow)
+            let allowlist = mode == .allow
+            // 打开「自定义插件」后在还没选任何插件时（拒绝 + 空列表）效果与继承相同，但这是正在编辑的选择：
+            // 保留记录，否则开关会被立刻拨回、永远打不开。
+            let editingSelection = LHStrict.bool(record["customConfig"]) == true
+                && LHProcessConfiguration.recordEnabled(record, allowlist: allowlist)
+            let keep = editingSelection || LHProcessConfiguration.differsFromInherited(record, bundle: bundle, path: path,
+                                                                                       configs: configs, allowlist: allowlist)
             return LHProcessConfiguration.setting(keep ? record : nil, in: configs, bundle: bundle, path: path)
         }
     }
