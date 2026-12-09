@@ -10,6 +10,7 @@ cleanup() {
 trap cleanup EXIT
 swiftc ${LHC_SWIFTC_FLAGS:-} -swift-version 5 -D LHC_TESTING \
     "$root/libhooker configurator/Configs/LHUserDefaults.swift" \
+    "$root/libhooker configurator/Configs/LHConfigMigration.swift" \
     "$root/tests/main.swift" -o "$test_dir/preferences-tests"
 "$test_dir/preferences-tests"
 python3 "$root/tests/check_contract.py"

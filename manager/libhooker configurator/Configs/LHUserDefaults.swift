@@ -13,9 +13,65 @@ import Darwin
 import Glibc
 #endif
 
+/// Type checks exactly as strict as injector/config-policy.c: booleans are CFBoolean only, integers are
+/// non-float CFNumbers in Int32 range. Never coerce one into the other (`as? Bool` accepts integer 0/1 and
+/// `as? Int` accepts <false/> on Darwin, so the UI and the engine could read one record differently).
+enum LHStrict {
+    static func bool(_ value: Any?) -> Bool? {
+        guard let value = value else { return nil }
+        #if canImport(Darwin)
+        let object = value as AnyObject
+        guard CFGetTypeID(object) == CFBooleanGetTypeID() else { return nil }
+        return CFBooleanGetValue((object as! CFBoolean))
+        #else
+        // swift-corelibs Foundation: plist booleans and Swift literals are Bool; integers are NSNumber/Int.
+        return type(of: value) == Bool.self ? (value as! Bool) : nil
+        #endif
+    }
+
+    static func int(_ value: Any?) -> Int? {
+        guard let value = value else { return nil }
+        var result: Int64
+        #if canImport(Darwin)
+        let object = value as AnyObject
+        guard CFGetTypeID(object) == CFNumberGetTypeID(), !CFNumberIsFloatType((object as! CFNumber)) else { return nil }
+        var parsed: Int64 = 0
+        guard CFNumberGetValue((object as! CFNumber), .sInt64Type, &parsed) else { return nil }
+        result = parsed
+        #else
+        if type(of: value) == Int.self { result = Int64(value as! Int) }
+        else if type(of: value) != Bool.self, let number = value as? NSNumber,
+                !["d", "f"].contains(String(cString: number.objCType)) { result = number.int64Value }
+        else { return nil }
+        #endif
+        return result >= Int64(Int32.min) && result <= Int64(Int32.max) ? Int(result) : nil
+    }
+}
+
+/// configurationMode (root key, read by the Configurator, CocoaReborn and — as a hardening — the engine):
+/// integer 1 = allowlist (unlisted processes are blocked); anything else, including a missing, boolean,
+/// float or string value, is the classic denylist (unlisted processes follow default).
+enum LHConfigMode: Int {
+    case deny = 0, allow = 1
+
+    static let key = "configurationMode"
+    /// The other mode's tweakconfigs. Never read by the engine.
+    static let stashKey = "stashedTweakconfigs"
+
+    static func current(in root: [String: Any]) -> LHConfigMode { LHStrict.int(root[key]) == 1 ? .allow : .deny }
+}
+
+/// Shared with LHConfigMigration (kept here so LHUserDefaults.swift compiles on its own).
+enum LHConfigMigrationDefaults {
+    static let blocked: [String: Any] = ["enableTweaks": false]
+}
+
 enum LHPaths {
     // The engine's domain is stable even when the app's Bundle ID changes.
     static let preferences = "/var/mobile/Library/Preferences/org.coolstar.libhooker.plist"
+    /// Must equal MAX_CONFIGURATION_BYTES in injector/injector.c: a larger file is ignored by the engine
+    /// (all tweaks load), which would silently disable the allowlist.
+    static let maxConfigurationBytes = 4 * 1024 * 1024
 
     static func preferencesURL() -> URL {
         #if targetEnvironment(simulator)
@@ -92,11 +148,61 @@ enum LHProcessConfiguration {
 
     /// The record the engine selects for this process: one redirect hop for a following extension,
     /// whose missing host means default (never a path record). Otherwise the same as record(in:).
-    static func effectiveRecord(in configs: [String: Any], bundle: String, path: String) -> [String: Any]? {
+    /// In allowlist mode the engine never falls back to default: nil then means "blocked".
+    static func effectiveRecord(in configs: [String: Any], bundle: String, path: String,
+                                allowlist: Bool = false) -> [String: Any]? {
+        let fallback = allowlist ? nil : configs["default"] as? [String: Any]
         if let own = ownRecord(in: configs, bundle: bundle), let host = inheritedHost(of: own, bundle: bundle) {
-            return ownRecord(in: configs, bundle: host) ?? configs["default"] as? [String: Any]
+            return ownRecord(in: configs, bundle: host) ?? fallback
+        }
+        if allowlist {
+            if let own = ownRecord(in: configs, bundle: bundle) { return own }
+            let logicalPath = LHPaths.logical(path)
+            guard !logicalPath.isEmpty else { return nil }
+            return (configs["paths"] as? [String: Any])?[logicalPath] as? [String: Any]
         }
         return record(in: configs, bundle: bundle, path: path)
+    }
+
+    /// Whether the engine loads tweaks into this process at all (process gate only, globals excluded).
+    static func processEnabled(in configs: [String: Any], bundle: String, path: String, allowlist: Bool) -> Bool {
+        guard let record = effectiveRecord(in: configs, bundle: bundle, path: path, allowlist: allowlist) else {
+            return !allowlist
+        }
+        return LHStrict.bool(record["enableTweaks"]) ?? true
+    }
+
+    /// What a record does, normalized with the engine's strict rules. A disabled record's other fields
+    /// have no effect and are zeroed, so {enableTweaks: false, customConfig: true, …} equals a plain
+    /// disable (otherwise a leftover would count as "customized", e.g. as allowed in allowlist mode).
+    struct Effect: Equatable {
+        let enabled: Bool
+        let custom: Bool
+        let allowList: Bool
+        let selected: Set<String>
+    }
+
+    static func effect(of record: [String: Any]?) -> Effect {
+        let record = record ?? [:]
+        guard LHStrict.bool(record["enableTweaks"]) ?? true else {
+            return Effect(enabled: false, custom: false, allowList: false, selected: [])
+        }
+        let custom = LHStrict.bool(record["customConfig"]) ?? false
+        guard custom else { return Effect(enabled: true, custom: false, allowList: false, selected: []) }
+        let selected = Set((record["tweakConfigs"] as? [String: Any] ?? [:])
+            .filter { LHStrict.bool($0.value) == true }.keys)
+        return Effect(enabled: true, custom: true, allowList: LHStrict.int(record["allowDeny"]) == 0, selected: selected)
+    }
+
+    /// True when storing `record` for this process changes what the engine does compared with having no
+    /// own record (the next path record, default, or — in allowlist mode — blocked).
+    static func differsFromInherited(_ record: [String: Any], bundle: String, path: String,
+                                     configs: [String: Any], allowlist: Bool) -> Bool {
+        if bundle.isEmpty && path.isEmpty { return true }   // the default record itself
+        let base = setting(nil, in: configs, bundle: bundle, path: path)
+        let inherited = effectiveRecord(in: base, bundle: bundle, path: path, allowlist: allowlist)
+            ?? (allowlist ? LHConfigMigrationDefaults.blocked : [:])
+        return effect(of: record) != effect(of: inherited)
     }
 
     static func setting(_ record: [String: Any]?, in configs: [String: Any],
@@ -133,7 +239,13 @@ final class LHUserDefaults {
     private var registered: [String: Any] = [:]
     private var pending: [String: Any] = [:]
     private var removed = Set<String>()
-    private var processChanges: [(record: [String: Any]?, bundle: String, path: String)] = []
+    /// Edits applied in order to the freshly read file at synchronize(). Process edits always target the
+    /// active tweakconfigs; root edits (mode switches) transform the whole tree.
+    private enum Change {
+        case process(record: [String: Any]?, bundle: String, path: String)
+        case root(([String: Any]) -> [String: Any])
+    }
+    private var changes: [Change] = []
     private var generation: UInt = 0
     private var reloadCallbacks: [(Bool) -> Void] = []
     private(set) var isReloading = false
@@ -165,16 +277,21 @@ final class LHUserDefaults {
         return persisted[key] ?? registered[key]
     }
 
+    /// Strict like the engine: a non-boolean stored value reads as the registered default.
     func bool(forKey key: String) -> Bool {
-        object(forKey: key) as? Bool ?? false
+        LHStrict.bool(object(forKey: key)) ?? LHStrict.bool(registered[key]) ?? false
     }
+
+    var mode: LHConfigMode { LHStrict.int(object(forKey: LHConfigMode.key)) == 1 ? .allow : .deny }
 
     func dictionary(forKey key: String) -> [String: Any]? {
         object(forKey: key) as? [String: Any]
     }
 
     func set(_ value: Any?, forKey key: String) {
-        if key == "tweakconfigs" { processChanges.removeAll() }
+        if key == "tweakconfigs" {
+            changes.removeAll { if case .process = $0 { return true } else { return false } }
+        }
         if let value = value {
             pending[key] = value
             removed.remove(key)
@@ -186,7 +303,12 @@ final class LHUserDefaults {
 
     // Apply a single process edit to the freshly-read tree, preserving other processes.
     func setProcessConfiguration(_ record: [String: Any]?, bundle: String, path: String) {
-        processChanges.append((record, bundle, path))
+        changes.append(.process(record: record, bundle: bundle, path: path))
+    }
+
+    /// Queue a whole-tree transformation (applied after earlier queued edits, against the latest file).
+    func update(_ transform: @escaping ([String: Any]) -> [String: Any]) {
+        changes.append(.root(transform))
     }
 
     private static func read(at url: URL) throws -> [String: Any] {
@@ -253,13 +375,13 @@ final class LHUserDefaults {
 
     /// A no-op until an explicit edit. Failed saves discard the edit so the UI can revert.
     @discardableResult func synchronize() -> Bool {
-        guard !pending.isEmpty || !removed.isEmpty || !processChanges.isEmpty else { return lastError == nil }
+        guard !pending.isEmpty || !removed.isEmpty || !changes.isEmpty else { return lastError == nil }
         generation &+= 1
         hasLoaded = true
         defer {
             pending.removeAll()
             removed.removeAll()
-            processChanges.removeAll()
+            changes.removeAll()
         }
         do {
             let url = urlProvider() // Resolve the current bootstrap through the API on each save.
@@ -267,12 +389,20 @@ final class LHUserDefaults {
             persisted = latest
             for key in removed { latest.removeValue(forKey: key) }
             latest.merge(pending) { _, new in new }
-            for change in processChanges {
-                let configs = latest["tweakconfigs"] as? [String: Any] ?? [:]
-                latest["tweakconfigs"] = LHProcessConfiguration.setting(change.record, in: configs,
-                                                                       bundle: change.bundle, path: change.path)
+            for change in changes {
+                switch change {
+                case .process(let record, let bundle, let path):
+                    let configs = latest["tweakconfigs"] as? [String: Any] ?? [:]
+                    latest["tweakconfigs"] = LHProcessConfiguration.setting(record, in: configs, bundle: bundle, path: path)
+                case .root(let transform):
+                    latest = transform(latest)
+                }
             }
             let data = try PropertyListSerialization.data(fromPropertyList: latest, format: .binary, options: 0)
+            guard data.count <= LHPaths.maxConfigurationBytes else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(EFBIG), userInfo: [NSLocalizedDescriptionKey:
+                    "The libhooker preferences would exceed \(LHPaths.maxConfigurationBytes / 1024 / 1024) MB; the engine would ignore them."])
+            }
             try atomicWrite(data, to: url)
             persisted = latest
             lastError = nil
