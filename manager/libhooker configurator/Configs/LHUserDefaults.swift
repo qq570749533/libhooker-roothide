@@ -73,6 +73,32 @@ enum LHProcessConfiguration {
         return configs["default"] as? [String: Any]
     }
 
+    // MARK: App extensions following their host (injector/config-policy.c select_record)
+
+    /// bundles[appex] = [inheritBundleKey: hostBundle] redirects the extension to the host's record.
+    static let inheritBundleKey = "inheritBundle"
+
+    /// The redirect target, or nil when the record is an ordinary record (same rules as the engine:
+    /// only a nonempty string that names another bundle counts).
+    static func inheritedHost(of record: [String: Any]?, bundle: String) -> String? {
+        guard let host = record?[inheritBundleKey] as? String, !host.isEmpty, host != bundle else { return nil }
+        return host
+    }
+
+    static func ownRecord(in configs: [String: Any], bundle: String) -> [String: Any]? {
+        guard !bundle.isEmpty else { return nil }
+        return (configs["bundles"] as? [String: Any])?[bundle] as? [String: Any]
+    }
+
+    /// The record the engine selects for this process: one redirect hop for a following extension,
+    /// whose missing host means default (never a path record). Otherwise the same as record(in:).
+    static func effectiveRecord(in configs: [String: Any], bundle: String, path: String) -> [String: Any]? {
+        if let own = ownRecord(in: configs, bundle: bundle), let host = inheritedHost(of: own, bundle: bundle) {
+            return ownRecord(in: configs, bundle: host) ?? configs["default"] as? [String: Any]
+        }
+        return record(in: configs, bundle: bundle, path: path)
+    }
+
     static func setting(_ record: [String: Any]?, in configs: [String: Any],
                         bundle: String, path: String) -> [String: Any] {
         var result = configs
@@ -168,7 +194,9 @@ final class LHUserDefaults {
         do {
             data = try Data(contentsOf: url)
         } catch let error as NSError {
-            if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
+            // swift-corelibs Foundation (host tests on Linux) reports a missing file as POSIX ENOENT.
+            if (error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError) ||
+                (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOENT)) {
                 return [:]
             }
             throw error

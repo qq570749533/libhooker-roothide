@@ -8,7 +8,7 @@ cleanup() {
     case "$test_dir" in "$temp_root"/lhc-tests.*) rm -rf -- "$test_dir" ;; esac
 }
 trap cleanup EXIT
-swiftc -swift-version 5 -D LHC_TESTING \
+swiftc ${LHC_SWIFTC_FLAGS:-} -swift-version 5 -D LHC_TESTING \
     "$root/libhooker configurator/Configs/LHUserDefaults.swift" \
     "$root/tests/main.swift" -o "$test_dir/preferences-tests"
 "$test_dir/preferences-tests"

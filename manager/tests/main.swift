@@ -344,6 +344,36 @@ do {
         try expect((try readPlist(url))["tweakconfigs"] == nil, "failed pending record never leaks into next save")
     }
 
+
+    try test("extension-records-follow-host-like-the-engine") { _ in
+        let host = "com.example.app", widget = "com.example.app.widget"
+        let path = "/private/var/containers/Bundle/Application/UUID/App.app/PlugIns/Widget.appex/Widget"
+        var configs: [String: Any] = ["default": ["customConfig": true], "bundles": [host: ["enableTweaks": false]]]
+        typealias P = LHProcessConfiguration
+        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?["customConfig"] as? Bool == true,
+                   "no extension record uses default, never the host")
+        configs = P.setting([P.inheritBundleKey: host, "enableTweaks": true], in: configs, bundle: widget, path: path)
+        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?["enableTweaks"] as? Bool == false,
+                   "follower uses the host's whole record, ignoring its own fields")
+        try expect(P.record(in: configs, bundle: widget, path: path)?[P.inheritBundleKey] as? String == host,
+                   "record(in:) still returns the stored follower record")
+        configs = P.setting(nil, in: configs, bundle: host, path: "")
+        configs["paths"] = [path: ["enableTweaks": false]]
+        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?["customConfig"] as? Bool == true,
+                   "missing host falls back to default, not to a path record")
+        configs = P.setting([P.inheritBundleKey: "com.example.other"], in: configs, bundle: host, path: "")
+        configs = P.setting(["enableTweaks": false], in: configs, bundle: "com.example.other", path: "")
+        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?[P.inheritBundleKey] as? String == "com.example.other",
+                   "exactly one hop: the host's own redirect is not followed")
+        for invalid: Any in [widget, "", true, 1] {
+            configs = P.setting([P.inheritBundleKey: invalid, "enableTweaks": false], in: configs, bundle: widget, path: path)
+            try expect(P.inheritedHost(of: P.ownRecord(in: configs, bundle: widget), bundle: widget) == nil,
+                       "self, empty and non-string redirects are ordinary records")
+            try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?["enableTweaks"] as? Bool == false,
+                       "ordinary record selected")
+        }
+    }
+
     print("\(passed) Foundation preference/path contract tests passed")
 } catch {
     fputs("FAIL: \(error)\n", stderr)
