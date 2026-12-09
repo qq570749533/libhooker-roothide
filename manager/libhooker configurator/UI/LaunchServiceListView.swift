@@ -29,7 +29,7 @@ class LaunchServiceListView: BaseTableViewController {
     /// 1.5.8：配置快照，在 updateSearchResults 开头取一次，cellForRow 复用。
     private var summary = ConfigSummary.Snapshot()
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
-    private let segment: UISegmentedControl = CapsuleSegmentedControl(items: ["", ""])   // 1.5.8：胶囊外框 + 胶囊滑块
+    private let segment = CapsuleSegmentedControl(items: ["", ""])   // 1.5.9：自绘胶囊分段（外框与滑块都是胶囊）
     private var showCustomized = false   // 1.5.7：首次默认「全部」，之后记住上次选择
     /// 记在 App 自己的标准 defaults 里（界面状态），不写入 libhooker 偏好。
     private var segmentDefaultsKey: String {
@@ -163,7 +163,7 @@ class LaunchServiceListView: BaseTableViewController {
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? { nil }
 
     @objc private func segmentChanged() {
-        Haptics.selection()
+        // 1.5.9：触感由 CapsuleSegmentedControl 自己给出。
         showCustomized = segment.selectedSegmentIndex == 0
         UserDefaults.standard.set(showCustomized, forKey: segmentDefaultsKey)
         // 1.5.8：切换分段时列表交叉淡入，不再硬刷。

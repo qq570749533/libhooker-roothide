@@ -808,7 +808,7 @@ enum LH {
     }
     enum Size {
         static let segment: CGFloat = 36       // 列表页分段控件
-        static let segmentInRow: CGFloat = 32  // 详情页「允许/禁止」行内分段控件（最小高度）
+        static let segmentInRow: CGFloat = 36  // 详情页「允许/禁止」行内分段控件（最小高度；1.5.9：32 → 36，与列表页一致）
         static let button: CGFloat = 44
     }
     enum Font {

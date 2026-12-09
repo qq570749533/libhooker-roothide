@@ -44,11 +44,18 @@ writes a preference and needs no setuid helper. RootHide uses no helper or app
 commands for respring, ldrestart, or userspace reboot. Restart the target app or
 respring SpringBoard to apply changes. Use Dopamine for a userspace reboot. Running processes do not reload these settings live.
 
+### Changes in 1.5.9
+
+- `CapsuleSegmentedControl` is now drawn entirely by the app (a `UIControl` subclass) instead of re-styling `UISegmentedControl`'s private subviews. In 1.5.8 only the outline became a capsule on devices: the system thumb's small rounded rectangle and shadow are baked into a stretchable image inside a padded image view, so clipping that view's layer did not change the visible shape, and UIKit resets it during its own layout and slide animations.
+- The new control: a capsule track in the system tertiary fill (light/dark adaptive), and a capsule thumb inset 2 pt (white in light mode, system grey 4 in dark mode) with a soft system-style shadow and hairline. Selection slides with a spring (0.3 s, damping 0.85; a short fade with Reduce Motion), the selected title is semibold and the others regular, all following Dynamic Type. Tap a segment or press and drag the thumb across segments like the system control; the thumb shrinks slightly while held. `.valueChanged` is sent only when the user changes the selection (programmatic `selectedSegmentIndex` changes animate but send nothing), with a selection haptic from the control itself.
+- Same interface as before (`init(items:)`, `selectedSegmentIndex`, `insertSegment`/`removeAllSegments`/`setTitle`, `.valueChanged` targets). Used by the Customized/All list control and the Allow/Deny row, both 36 pt high; the same code runs on iOS 12 through 18.
+- VoiceOver: each segment is a button element, the selected one carries the Selected trait.
+
 ### Changes in 1.5.8
 
 - Switches and segmented controls animate natively again. The app page no longer calls `reloadData()` on every edit and now reuses registered cells (callbacks are cleared in `prepareForReuse`); toggling Enable Tweaks or Custom Tweak Selection inserts/removes sections and rows with a fade and re-applies the group corners; visible switches, icons, the selected count and the footer update in place. The home tiles only cross-fade the hero status chip instead of reloading rows. Programmatic changes and failed-save rollbacks use `setOn(_:animated: true)` and never override a switch being dragged. Saving logic is unchanged.
 - App pages open with the settings already in memory instead of dimming every time; background refreshes no longer dim or block editing. Rows that push keep their selection and fade it out with the back transition (restored if the swipe is cancelled); lists refresh in `viewDidAppear`, not mid-swipe.
-- Capsule segmented controls: the Customized/All control (36 pt, 12/12 pt spacing) and the Allow/Deny control share one `CapsuleSegmentedControl` (capsule outline and thumb, system slide animation and colours; iOS 12 keeps the system look). The Allow/Deny row is symmetric and self-sizing. The search field is a capsule too.
+- Capsule segmented controls: the Customized/All control (36 pt, 12/12 pt spacing) and the Allow/Deny control share one `CapsuleSegmentedControl` (capsule outline; the capsule thumb did not take effect on devices, fixed in 1.5.9). The Allow/Deny row is symmetric and self-sizing. The search field is a capsule too.
 - Consistency pass with one set of design constants (`LH`): 18 pt cards and groups, 22 pt hero, icon corners 0.225 × side (29/36/64/84 pt), 12/16 pt spacing, unified chips (4/10 insets, 14% tint, darker red text in light mode), system disclosure arrows on every list row with the status chip inside the row, squircle app icons, regular-weight row titles, Dynamic Type on every switch row, no shrinking of long tweak names, brand colour in Tweak Compatibility. Switches stay system green.
 - Tweak rows: selected tweaks show the brand-purple icon, unselected ones a grey icon (the colour was previously ignored). Leading spaces in file names are ignored for display and sorting (keys stay unchanged). Allow mode with nothing selected shows an orange note that the process will load no tweaks.
 - Interaction polish: shared, prepared haptics (also on the non-RootHide Tweaks/Old ABI switches, compatibility choice, reset and inherit), cross-fade when switching list segments and when app icons load, press feedback on the home toggle tiles, a navigation bar whose appearance is set once (the background fades through its own view, so the title no longer flickers on push/pop), reloads only when the text size changes.
@@ -128,7 +135,7 @@ Xcode project. It calls the actual `jbroot` / `rootfs` APIs from
 Default outputs:
 
 - App: `.build/roothide/Build/Products/Release-iphoneos/libhooker.app`.
-- Package: `packages/org.coolstar.libhooker-configurator_1.5.8_iphoneos-arm64e.deb`.
+- Package: `packages/org.coolstar.libhooker-configurator_1.5.9_iphoneos-arm64e.deb`.
 - Package app payload: `/Applications/libhooker.app`, signed by `ldid` with
   [Entitlements-roothide.plist](Entitlements-roothide.plist). `IsTweakManager` is
   set on the packaged app. No helper, setuid file, or maintainer script is added.
