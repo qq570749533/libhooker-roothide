@@ -19,11 +19,20 @@ extern "C" {
  * Preferences (all keys and identities are exact and case sensitive):
  *   tweaksEnabled: CFBoolean, default true
  *   webProcessTweaks: CFBoolean, default true
+ *   configurationMode: integer CFNumber; 1 = allowlist, anything else
+ *     (missing, boolean, float, string, other integers) = denylist
  *   tweakconfigs: {
  *     default: record,
  *     bundles: { bundleIdentifier: record },
  *     paths: { logicalExecutablePath: record }
  *   }
+ *   stashedTweakconfigs: the inactive mode's tweakconfigs; never read here.
+ *
+ * Allowlist mode: the same selection runs without the default step. A process
+ * with no selected record (including a following extension whose host has no
+ * record) is disabled regardless of default. The Configurator also keeps
+ * default = {enableTweaks: false} so loaders without this rule agree. Global
+ * tweaksEnabled and webProcessTweaks gates apply in both modes.
  * A record is selected once: matching dictionary under bundles, then matching
  * dictionary under paths, then dictionary under default, then built-in defaults.
  * Missing or non-dictionary candidates are skipped. An empty dictionary IS a

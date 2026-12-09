@@ -135,6 +135,16 @@ int main(void) {
           "<key>com.example.app.widget</key><dict><key>inheritBundle</key><string>com.example.app</string></dict></dict></dict>");
     all_plugins(&appex);
 
+    // Allowlist mode: an unlisted process loads nothing, not even IsTweakManager, whatever default says.
+    prefs("<key>configurationMode</key><integer>1</integer><key>tweakconfigs</key><dict>"
+          "<key>default</key><dict><key>enableTweaks</key><true/></dict></dict>");
+    no_plugins(&context);
+    prefs("<key>configurationMode</key><integer>1</integer><key>tweakconfigs</key><dict><key>bundles</key><dict>"
+          "<key>com.example.policyfixture</key><dict><key>enableTweaks</key><true/></dict></dict></dict>");
+    all_plugins(&context);
+    prefs("<key>configurationMode</key><true/>");
+    all_plugins(&context);
+
     // New app configuration is consulted on the next process/scan, never during loads.
     prefs("");
     reset_loads();rewriteOnFirstLoad=true;tweaks_iterate(&context);

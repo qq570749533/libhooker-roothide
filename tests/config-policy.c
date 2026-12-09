@@ -512,6 +512,79 @@ static void test_extension_records(void) {
     CFRelease(value.preferences);
 }
 
+/* configurationMode 1: unlisted processes are blocked even when default allows. */
+static void test_allowlist_mode(void) {
+    CFStringRef path = CFSTR("/private/var/containers/Bundle/Application/UUID/App.app/App");
+    Fixture value = fixture();
+    set_int(value.preferences, CFSTR("configurationMode"), 1);
+    expect(value.preferences, CFSTR("unknown.bundle"), CFSTR("/usr/libexec/unknown"), false, false, false, false);
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanTrue);
+    expect(value.preferences, CFSTR("unknown.bundle"), CFSTR("/usr/libexec/unknown"), false, false, false, false);
+    CFDictionaryRemoveValue(value.configs, CFSTR("default"));
+    expect(value.preferences, NULL, NULL, false, false, false, false);
+    CFDictionarySetValue(value.preferences, CFSTR("tweakconfigs"), CFSTR("malformed"));
+    expect(value.preferences, CFSTR("com.example.app"), path, false, false, false, false);
+    CFRelease(value.preferences);
+
+    value = fixture();
+    set_int(value.preferences, CFSTR("configurationMode"), 1);
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanFalse);
+    /* Listed processes: an empty record is allowed, its own list applies. */
+    CFMutableDictionaryRef app = child_dictionary(value.bundles, CFSTR("com.example.app"));
+    expect(value.preferences, CFSTR("com.example.app"), path, true, true, true, true);
+    CFMutableDictionaryRef list = custom_list(app, 0);
+    CFDictionarySetValue(list, CFSTR("Alpha.dylib"), kCFBooleanTrue);
+    expect(value.preferences, CFSTR("com.example.app"), path, true, true, false, false);
+    CFMutableDictionaryRef daemon = child_dictionary(value.paths, CFSTR("/usr/libexec/exampled"));
+    CFDictionarySetValue(daemon, CFSTR("enableTweaks"), kCFBooleanTrue);
+    expect(value.preferences, NULL, CFSTR("/usr/libexec/exampled"), true, true, true, true);
+    CFDictionarySetValue(daemon, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, NULL, CFSTR("/usr/libexec/exampled"), false, false, false, false);
+    /* Followers: host listed -> host record; host unlisted -> blocked (not default). */
+    CFMutableDictionaryRef widget = child_dictionary(value.bundles, CFSTR("com.example.app.widget"));
+    CFDictionarySetValue(widget, CFSTR("inheritBundle"), CFSTR("com.example.app"));
+    expect(value.preferences, CFSTR("com.example.app.widget"), NULL, true, true, false, false);
+    CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.app"));
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanTrue);
+    expect(value.preferences, CFSTR("com.example.app.widget"), NULL, false, false, false, false);
+    /* Global and WebContent gates still win over an allowed record. */
+    CFMutableDictionaryRef web = child_dictionary(value.bundles, CFSTR("com.apple.WebKit.WebContent"));
+    CFDictionarySetValue(web, CFSTR("enableTweaks"), kCFBooleanTrue);
+    expect(value.preferences, CFSTR("com.apple.WebKit.WebContent"), NULL, true, true, true, true);
+    CFDictionarySetValue(value.preferences, CFSTR("webProcessTweaks"), kCFBooleanFalse);
+    expect(value.preferences, CFSTR("com.apple.WebKit.WebContent"), NULL, false, false, false, false);
+    CFMutableDictionaryRef springboard = child_dictionary(value.bundles, CFSTR("com.apple.springboard"));
+    expect(value.preferences, CFSTR("com.apple.springboard"), NULL, true, true, true, true);
+    CFDictionarySetValue(value.preferences, CFSTR("tweaksEnabled"), kCFBooleanFalse);
+    expect(value.preferences, CFSTR("com.apple.springboard"), NULL, false, false, false, false);
+    (void)springboard;
+    CFRelease(value.preferences);
+
+    /* Anything but integer 1 is the denylist: unlisted processes use default. */
+    CFTypeRef notAllowlist[] = {kCFBooleanTrue, CFSTR("1"), kCFNull};
+    for (size_t index = 0; index < sizeof(notAllowlist) / sizeof(notAllowlist[0]); index++) {
+        value = fixture();
+        CFDictionarySetValue(value.preferences, CFSTR("configurationMode"), notAllowlist[index]);
+        expect(value.preferences, CFSTR("unknown.bundle"), NULL, true, true, true, true);
+        CFRelease(value.preferences);
+    }
+    int modes[] = {0, 2, -1};
+    for (size_t index = 0; index < sizeof(modes) / sizeof(modes[0]); index++) {
+        value = fixture();
+        set_int(value.preferences, CFSTR("configurationMode"), modes[index]);
+        expect(value.preferences, CFSTR("unknown.bundle"), NULL, true, true, true, true);
+        CFRelease(value.preferences);
+    }
+    value = fixture();
+    double real = 1.0;
+    CFNumberRef floating = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &real);
+    CHECK(floating != NULL);
+    CFDictionarySetValue(value.preferences, CFSTR("configurationMode"), floating);
+    CFRelease(floating);
+    expect(value.preferences, CFSTR("unknown.bundle"), NULL, true, true, true, true);
+    CFRelease(value.preferences);
+}
+
 int main(void) {
     test_original_defaults();
     test_record_precedence();
@@ -526,6 +599,7 @@ int main(void) {
     test_malformed_containers_and_identities();
     test_snapshot_ownership_and_immutability();
     test_extension_records();
+    test_allowlist_mode();
     printf("config-policy: %u checks passed (real CoreFoundation containers)\n", checks);
     return EXIT_SUCCESS;
 }

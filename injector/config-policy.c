@@ -26,10 +26,19 @@ static CFStringRef inherit_target(CFDictionaryRef record, CFStringRef self) {
     return target && !CFEqual(target, self) ? target : NULL;
 }
 
+/* configurationMode: only an integer CFNumber equal to 1 selects allowlist mode. */
+static bool allowlist_mode(CFDictionaryRef preferences) {
+    CFTypeRef value = field(preferences, CFSTR("configurationMode"));
+    int mode = 0;
+    return value && CFGetTypeID(value) == CFNumberGetTypeID() && !CFNumberIsFloatType((CFNumberRef)value) &&
+        CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &mode) && mode == 1;
+}
+
+/* useDefault false (allowlist mode): no match selects no record, never default. */
 static CFDictionaryRef select_record(CFDictionaryRef preferences,
-        CFStringRef bundleIdentifier, CFStringRef executablePath) {
+        CFStringRef bundleIdentifier, CFStringRef executablePath, bool useDefault) {
     CFDictionaryRef configs = as_dictionary(field(preferences, CFSTR("tweakconfigs")));
-    CFDictionaryRef fallback = as_dictionary(field(configs, CFSTR("default")));
+    CFDictionaryRef fallback = useDefault ? as_dictionary(field(configs, CFSTR("default"))) : NULL;
     CFDictionaryRef record = NULL;
     if (bundleIdentifier) {
         CFDictionaryRef bundles = as_dictionary(field(configs, CFSTR("bundles")));
@@ -97,11 +106,14 @@ LHConfigPolicy LHConfigPolicyCreate(CFDictionaryRef preferences,
     preferences = as_dictionary(preferences);
     bundleIdentifier = as_nonempty_string(bundleIdentifier);
     executablePath = as_nonempty_string(executablePath);
-    CFDictionaryRef record = select_record(preferences, bundleIdentifier, executablePath);
+    // Allowlist mode blocks unlisted processes by itself, so an edited or missing default
+    // record (old Configurator, manual edit) cannot reopen the allowlist.
+    const bool allowlist = allowlist_mode(preferences);
+    CFDictionaryRef record = select_record(preferences, bundleIdentifier, executablePath, !allowlist);
     policy._processEnabled = boolean_field(preferences, CFSTR("tweaksEnabled"), true) &&
         (boolean_field(preferences, CFSTR("webProcessTweaks"), true) ||
             !is_web_content(bundleIdentifier, executablePath)) &&
-        boolean_field(record, CFSTR("enableTweaks"), true);
+        (record ? boolean_field(record, CFSTR("enableTweaks"), true) : !allowlist);
     if (!policy._processEnabled || !boolean_field(record, CFSTR("customConfig"), false)) return policy;
 
     CFDictionaryRef list = as_dictionary(field(record, CFSTR("tweakConfigs")));
