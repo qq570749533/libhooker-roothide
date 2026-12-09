@@ -51,8 +51,10 @@ class LaunchServiceListView: BaseTableViewController {
     private var showCustomized = false   // 1.5.7：首次默认「全部」，之后记住上次选择
     /// 记在 App 自己的标准 defaults 里（界面状态），不写入 libhooker 偏好。
     private var segmentDefaultsKey: String {
-        "LHCListShowsCustomized." + (serviceFilter == .apps ? "apps" : "daemons")
+        // 1.6.0：两种模式分别记住上次选的分段。
+        "LHCListShowsCustomized." + (serviceFilter == .apps ? "apps" : "daemons") + (LHUserDefaults.standard.mode == .allow ? ".allow" : "")
     }
+    private var allowlist: Bool { summary.mode == .allow }
     private var sectionLists: [[LaunchService]] {
         if customizedServices.isEmpty || !showCustomized { return [visibleServices] }
         return [customizedServices]
@@ -204,7 +206,7 @@ class LaunchServiceListView: BaseTableViewController {
             }
             return
         }
-        segment.setTitle(String(localizationKey: "Customized Only") + " \(customizedServices.count)", forSegmentAt: 0)
+        segment.setTitle(String(localizationKey: allowlist ? "Allowed" : "Customized Only") + " \(customizedServices.count)", forSegmentAt: 0)
         segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
         if tableView.tableHeaderView?.subviews.first !== segment {
             // 宽度为 0（尚未布局）时也不冲突：trailing/bottom 取 999，表格布局后会把表头拉到正确宽度。
@@ -272,9 +274,29 @@ class LaunchServiceListView: BaseTableViewController {
     }
 
     // 1.5.9.4：未安装 App 的残留记录可左滑删除。
+    // 1.6.0：白名单模式下每行可左滑「允许 / 移出」，不用逐个进详情页。
     override func tableView(_ tableView: UITableView,
                             trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
         let service = self.service(at: indexPath)
+        if allowlist && !isOrphan(service) {
+            let allowed = summary.isAllowed(service)
+            let title = String(localizationKey: allowed ? "Remove" : "Allow")
+            let action = UIContextualAction(style: allowed ? .destructive : .normal, title: title) { [weak self] _, _, done in
+                guard let self = self else { done(false); return }
+                let defaults = LHUserDefaults.standard
+                // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入）。
+                defaults.setProcessConfiguration(allowed ? nil : ["enableTweaks": true], bundle: service.bundle, path: service.path)
+                let saved = defaults.synchronize()
+                Haptics.selection()
+                if !saved { self.showPreferenceError() }
+                done(saved)
+                self.updateSearchResults(for: self.searchController)
+            }
+            if !allowed { action.backgroundColor = .lhAccent }
+            let configuration = UISwipeActionsConfiguration(actions: [action])
+            configuration.performsFirstActionWithFullSwipe = true
+            return configuration
+        }
         guard isOrphan(service) else { return nil }
         let delete = UIContextualAction(style: .destructive, title: String(localizationKey: "Delete")) { [weak self] _, _, done in
             guard let self = self else { done(false); return }
@@ -466,9 +488,15 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
             $0.name.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
                 || $0.path.localizedCaseInsensitiveContains(text)
         }
+        let previousMode = summary.mode
         summary = ConfigSummary.Snapshot()
         let summary = self.summary
-        customizedServices = visibleServices.filter { summary.isCustomized($0) }
+        if previousMode != summary.mode {
+            showCustomized = UserDefaults.standard.object(forKey: segmentDefaultsKey) as? Bool ?? false
+            segment.selectedSegmentIndex = showCustomized ? 0 : 1
+        }
+        // 1.6.0：白名单模式下这一段是「已允许」——有记录且会注入的进程。
+        customizedServices = visibleServices.filter { summary.mode == .allow ? summary.isAllowed($0) : summary.isCustomized($0) }
         if serviceFilter == .apps, !services.isEmpty {
             // 1.5.9.4：与首页计数一致——配置里的每条 App 记录都列出来（隐藏 App 照常可进；未安装的标「未安装」）。
             let listed = Set(services.map { $0.bundle })
@@ -484,6 +512,7 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
             }
             let others = extra.map { hiddenServices[$0] ?? extensionServices[$0] ?? LaunchService(name: $0, path: "", bundle: $0) }
                 .filter(matches)
+                .filter { summary.mode != .allow || orphanBundles.contains($0.bundle) || summary.isAllowed($0) }
                 .sorted { $0.listName.localizedCaseInsensitiveCompare($1.listName) == .orderedAscending }
             customizedServices += others
         }
@@ -561,8 +590,15 @@ final class SpacerHeader: UIView {}
 enum StatusChip {
     static func content(for service: LaunchService, in summary: ConfigSummary.Snapshot) -> (text: String, color: UIColor)? {
         guard summary.isCustomized(service) else { return nil }
+        if summary.mode == .allow {
+            // 1.6.0 白名单：有记录且开启显示「已允许」，开了自选插件显示「已允许 · 自选」，其他不显示。
+            guard summary.isEnabled(service) else { return nil }
+            if summary.follows(service) { return (String(localizationKey: "Following Host"), .lhAccent) }
+            let custom = LHStrict.bool(summary.effectiveRecord(for: service)?["customConfig"]) ?? false
+            return (String(localizationKey: custom ? "Allowed · Custom" : "Allowed"), .lhAccent)
+        }
         if summary.follows(service) { return (String(localizationKey: "Following Host"), .lhAccent) }
-        let off = summary.record(for: service)?["enableTweaks"] as? Bool == false
+        let off = LHStrict.bool(summary.record(for: service)?["enableTweaks"]) == false
         return off ? (String(localizationKey: "Tweaks Off"), LH.Color.dangerText) : (String(localizationKey: "Customized"), .lhAccent)
     }
 }

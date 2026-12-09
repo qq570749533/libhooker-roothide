@@ -9,7 +9,7 @@
 import UIKit
 
 class RootTableViewController: BaseTableViewController {
-    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, reset }
+    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, restore, reset }
     private var globalRows: [GlobalRow] {
         #if LHC_ROOTHIDE
         return [.tweaks]   // 1.5.6：插件与网页插件合成一行两个开关卡片
@@ -19,12 +19,17 @@ class RootTableViewController: BaseTableViewController {
         #endif
     }
     #if LHC_ROOTHIDE
-    private let moreRows: [GlobalRow] = [.defaults, .reset]
+    private let moreRows: [GlobalRow] = [.defaults, .restore, .reset]
     private let moreSection = 3
+    /// 1.6.0：「进程配置」分区第 0 行是白名单模式开关，SpringBoard / App / 守护进程依次下移。
+    private let processOffset = 1
     #else
     private let moreRows: [GlobalRow] = []
     private let moreSection = -1
+    private let processOffset = 0
     #endif
+    /// 切换写入期间开关不可操作。
+    private var modeSwitchInFlight = false
     private let titleLabel = UILabel()
     /// 1.5.9：titleView 换成透明容器，标题 alpha 设在容器里的 label 上。导航栏在 push/pop（含侧滑返回、
     /// 取消侧滑）时会自己把 titleView 的 alpha 动画到 1，直接淡 titleView 会被系统改回来，标题就忽闪。
@@ -167,7 +172,8 @@ class RootTableViewController: BaseTableViewController {
     }
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        let enabled = (indexPath.section != 1 && indexPath.section != moreSection) || preferencesReady
+        let enabled = ((indexPath.section != 1 && indexPath.section != moreSection) || preferencesReady) &&
+            !(isModeRow(indexPath) && (!preferencesReady || modeSwitchInFlight))
         cell.isUserInteractionEnabled = enabled
         cell.contentView.alpha = enabled ? 1 : 0.5
         if cell is StatusHeroCell || cell is ToggleTilesCell {
@@ -337,7 +343,7 @@ class RootTableViewController: BaseTableViewController {
         switch section {
         case 0: return 1
         case 1: return globalRows.count
-        case 2: return 3
+        case 2: return 3 + processOffset
         case moreSection: return moreRows.count
         default: return 0
         }
@@ -366,14 +372,21 @@ class RootTableViewController: BaseTableViewController {
         if indexPath.section == moreSection {
             let row = moreRows[indexPath.row]
             let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
-            cell.textLabel?.text = String(localizationKey: row == .reset ? "Reset Configuration" : "Default Configuration")
+            cell.textLabel?.text = String(localizationKey: row == .reset ? "Reset Configuration"
+                                                          : (row == .restore ? "Restore Backup" : "Default Configuration"))
             cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
             cell.textLabel?.font = LHFont.body()
             cell.textLabel?.lhAdjustsFontForContentSize()
             cell.accessoryView = nil
-            cell.accessoryType = row == .reset ? .none : .disclosureIndicator
+            cell.accessoryType = row == .defaults ? .disclosureIndicator : .none
             cell.imageView?.image = row == .reset ? SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
-                                                  : SettingsIcon.make(["slider.horizontal.3"], tint: .brand)
+                : (row == .restore ? SettingsIcon.make(["clock.arrow.circlepath", "arrow.uturn.backward"], tint: .brand)
+                                   : SettingsIcon.make(["slider.horizontal.3"], tint: .brand))
+            return cell
+        }
+        if isModeRow(indexPath) {
+            let cell = reusableCell(withStyle: .subtitle, reuseIdentifier: "ModeCell", cellClass: AllowlistModeCell.self) as! AllowlistModeCell
+            configureModeCell(cell)
             return cell
         }
         #endif
@@ -413,7 +426,7 @@ class RootTableViewController: BaseTableViewController {
                 #else
                 return UITableViewCell()
                 #endif
-            case .compatibility, .defaults, .reset:
+            case .compatibility, .defaults, .restore, .reset:
                 let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
                 let row = globalRows[indexPath.row]
                 let key: String
@@ -436,26 +449,37 @@ class RootTableViewController: BaseTableViewController {
                 return cell
             }
         }
+        let processRow = indexPath.row - processOffset
+        let summary = ConfigSummary.Snapshot()
+        let allowlist = summary.mode == .allow
         let cell = reusableCell(withStyle: .value1, reuseIdentifier: "ProcessCell")
-        cell.textLabel?.text = String(localizationKey: ["SpringBoard", "Applications", "Daemons"][indexPath.row])
+        cell.textLabel?.text = String(localizationKey: ["SpringBoard", "Applications", "Daemons"][processRow])
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
         cell.textLabel?.font = LHFont.body()
         cell.detailTextLabel?.font = LHFont.body()
         cell.textLabel?.lhAdjustsFontForContentSize()
         cell.detailTextLabel?.lhAdjustsFontForContentSize()
         cell.accessoryView = nil
-        switch indexPath.row {
+        // 1.6.0：只统计当前生效的 tweakconfigs；白名单模式下数「已允许」。
+        let format = String(localizationKey: allowlist ? "%d allowed" : "%d customized")
+        switch processRow {
         case 0:
-            cell.detailTextLabel?.text = ConfigSummary.isCustomized(.SpringBoard) ? String(localizationKey: "Customized") : nil
+            if allowlist {
+                cell.detailTextLabel?.text = String(localizationKey: summary.isAllowed(.SpringBoard) ? "Allowed" : "Not Allowed")
+            } else {
+                cell.detailTextLabel?.text = summary.isCustomized(.SpringBoard) ? String(localizationKey: "Customized") : nil
+            }
         case 1:
-            let count = ConfigSummary.customizedBundles.subtracting([LaunchService.SpringBoard.bundle]).count
-            cell.detailTextLabel?.text = count > 0 ? String(format: String(localizationKey: "%d customized"), count) : nil
+            let bundles = allowlist ? summary.allowedBundles : summary.customizedBundles
+            let count = bundles.subtracting([LaunchService.SpringBoard.bundle]).count
+            cell.detailTextLabel?.text = count > 0 ? String(format: format, count) : nil
         default:
             let springPath = LHPaths.logical(LaunchService.SpringBoard.path)
-            let count = ConfigSummary.customizedPaths.subtracting([springPath]).count
-            cell.detailTextLabel?.text = count > 0 ? String(format: String(localizationKey: "%d customized"), count) : nil
+            let paths = allowlist ? summary.allowedPaths : summary.customizedPaths
+            let count = paths.subtracting([springPath]).count
+            cell.detailTextLabel?.text = count > 0 ? String(format: format, count) : nil
         }
-        switch indexPath.row {
+        switch processRow {
         case 0: cell.imageView?.image = SettingsIcon.make(["house.fill"], tint: .brand)
         case 1: cell.imageView?.image = SettingsIcon.make(["square.grid.2x2.fill", "square.grid.2x2", "app.fill"], tint: .brand)
         default: cell.imageView?.image = SettingsIcon.make(["cpu", "gearshape.2.fill"], tint: .brand)
@@ -490,6 +514,9 @@ class RootTableViewController: BaseTableViewController {
         if section == 1 {
             return String(localizationKey: "The global Tweaks switch disables all tweak injection. Webpage tweaks also require this switch. Changes take effect when each process restarts.")
         }
+        if section == 2 {
+            return String(localizationKey: "Allowlist mode only decides which processes libhooker loads tweaks into. It does not hide the jailbreak from detection; use the RootHide blacklist for that.")
+        }
         #endif
         return nil
     }
@@ -506,7 +533,7 @@ class RootTableViewController: BaseTableViewController {
         // 1.5.8：会 push 的行保持选中，返回时随转场渐隐（viewWillAppear）；其余行立即取消选中。
         let row: GlobalRow? = indexPath.section == moreSection ? moreRows[indexPath.row]
             : (indexPath.section == 1 ? globalRows[indexPath.row] : nil)
-        let pushes = indexPath.section == 2 || row == .defaults || row == .compatibility
+        let pushes = (indexPath.section == 2 && !isModeRow(indexPath)) || row == .defaults || row == .compatibility
         if !pushes { tableView.deselectRow(at: indexPath, animated: true) }
         if indexPath.section == 0 { return }
         if (indexPath.section == 1 || indexPath.section == moreSection) && !preferencesReady { return }
@@ -521,6 +548,11 @@ class RootTableViewController: BaseTableViewController {
                 navigationController?.pushViewController(controller, animated: true)
                 #endif
             case .defaults: showConfiguration(for: .empty)
+            case .restore:
+                #if LHC_ROOTHIDE
+                showBackups(from: tableView.cellForRow(at: indexPath))
+                #endif
+                break
             case .reset:
                 let alert = UIAlertController(title: String(localizationKey: "Reset Configuration"),
                                               message: String(localizationKey: "Tweak configurations for all processes will be reset"),
@@ -544,12 +576,226 @@ class RootTableViewController: BaseTableViewController {
             }
             return
         }
-        if indexPath.row == 0 { showConfiguration(for: .SpringBoard); return }
+        #if LHC_ROOTHIDE
+        if isModeRow(indexPath) {
+            tableView.deselectRow(at: indexPath, animated: true)
+            if preferencesReady, LHUserDefaults.standard.mode == .allow,
+               !LHConfigMigration.allowDefaultIntact(LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]) {
+                offerRepair()
+            }
+            return
+        }
+        #endif
+        let processRow = indexPath.row - processOffset
+        if processRow == 0 { showConfiguration(for: .SpringBoard); return }
         let controller: LaunchServiceListView
         if #available(iOS 13.0, *) { controller = LaunchServiceListView(style: .insetGrouped) }
         else { controller = LaunchServiceListView(style: .grouped) }
-        controller.serviceFilter = indexPath.row == 1 ? .apps : .daemons
+        controller.serviceFilter = processRow == 1 ? .apps : .daemons
         navigationController?.pushViewController(controller, animated: true)
+    }
+}
+
+// MARK: - 1.6.0 白名单模式（首页开关、切换与迁移、备份恢复、修复）
+extension RootTableViewController {
+    fileprivate func isModeRow(_ indexPath: IndexPath) -> Bool {
+        processOffset == 1 && indexPath.section == 2 && indexPath.row == 0
+    }
+
+    fileprivate func configureModeCell(_ cell: AllowlistModeCell) {
+        let defaults = LHUserDefaults.standard
+        let configs = defaults.dictionary(forKey: "tweakconfigs") ?? [:]
+        let allowlist = defaults.mode == .allow
+        cell.textLabel?.text = String(localizationKey: "Allowlist Mode")
+        cell.imageView?.image = SettingsIcon.make(["checkmark.shield.fill", "lock.shield.fill", "shield.fill"], tint: .brand)
+        if allowlist && !LHConfigMigration.allowDefaultIntact(configs) {
+            cell.detailTextLabel?.text = String(localizationKey: "The default rule was changed outside allowlist mode. Tap to repair.")
+            cell.detailTextLabel?.textColor = .systemOrange
+        } else {
+            cell.detailTextLabel?.text = allowlist
+                ? String(format: String(localizationKey: "Only the %d processes you allowed load tweaks"), LHConfigMigration.allowedCount(configs))
+                : String(localizationKey: "Processes without their own rule follow the default rule")
+            cell.detailTextLabel?.textColor = .lhSecondaryLabel
+        }
+        cell.control.lhSetOn(allowlist, animated: false)
+        cell.control.isEnabled = preferencesReady && !modeSwitchInFlight
+        cell.onChange = { [weak self, weak cell] isOn in
+            guard let self = self, let cell = cell else { return }
+            self.modeSwitchToggled(isOn, cell: cell)
+        }
+    }
+
+    private func reloadModeRow() {
+        guard tableView.numberOfSections > 2, tableView.numberOfRows(inSection: 2) > 0,
+              let cell = tableView.cellForRow(at: IndexPath(row: 0, section: 2)) as? AllowlistModeCell else { return }
+        configureModeCell(cell)
+        cell.isUserInteractionEnabled = preferencesReady && !modeSwitchInFlight
+        cell.contentView.alpha = cell.isUserInteractionEnabled ? 1 : 0.5
+    }
+
+    private func modeSwitchToggled(_ isOn: Bool, cell: AllowlistModeCell) {
+        let defaults = LHUserDefaults.standard
+        let current = defaults.mode
+        let target: LHConfigMode = isOn ? .allow : .deny
+        // 先拨回，等用户在选项里确认后再写入；失败或取消都保持原状态。
+        cell.control.lhSetOn(current == .allow, animated: true)
+        guard preferencesReady, !modeSwitchInFlight, target != current else { return }
+        let stash = defaults.dictionary(forKey: LHConfigMode.stashKey)
+        let sheet: UIAlertController
+        if target == .allow {
+            if let stash = stash {
+                let count = LHConfigMigration.allowedCount(LHConfigMigration.enforcingAllowDefault(stash))
+                sheet = UIAlertController(title: String(localizationKey: "Switch to Allowlist Mode"),
+                                          message: String(localizationKey: "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back."),
+                                          preferredStyle: .actionSheet)
+                sheet.addAction(UIAlertAction(title: String(format: String(localizationKey: "Restore the Last %d Allowed"), count), style: .default) { [weak self] _ in
+                    self?.performModeSwitch(to: .allow, seed: .keep)
+                })
+                sheet.addAction(UIAlertAction(title: String(localizationKey: "Regenerate…"), style: .default) { [weak self] _ in
+                    self?.presentAllowlistSetup(hasStash: true)
+                })
+            } else {
+                sheet = UIAlertController(title: String(localizationKey: "Switch to Allowlist Mode"),
+                                          message: String(localizationKey: "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back."),
+                                          preferredStyle: .actionSheet)
+                sheet.addAction(UIAlertAction(title: String(localizationKey: "Generate from Current Configuration"), style: .default) { [weak self] _ in
+                    self?.presentAllowlistSetup(hasStash: false, convert: true)
+                })
+                sheet.addAction(UIAlertAction(title: String(localizationKey: "Empty Allowlist (Recommended Only)"), style: .default) { [weak self] _ in
+                    self?.presentAllowlistSetup(hasStash: false, convert: false)
+                })
+            }
+        } else {
+            let emptyDeny = (stash ?? [:]).isEmpty
+            sheet = UIAlertController(title: String(localizationKey: "Switch to Denylist Mode"),
+                                      message: String(localizationKey: emptyDeny
+                                        ? "There is no saved denylist configuration. Every process without a rule will load tweaks again."
+                                        : "Your previous denylist configuration will be restored. The allowlist is kept for next time."),
+                                      preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: String(localizationKey: "Restore Denylist Configuration"), style: .default) { [weak self] _ in
+                self?.performModeSwitch(to: .deny, seed: .keep)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = cell
+        sheet.popoverPresentationController?.sourceRect = cell.bounds
+        present(sheet, animated: true)
+    }
+
+    private func presentAllowlistSetup(hasStash: Bool, convert: Bool? = nil) {
+        _ = hasStash
+        let setup = AllowlistSetupViewController(style: .insetGroupedCompat)
+        setup.convert = convert ?? true
+        setup.askSource = convert == nil
+        setup.onConfirm = { [weak self] seed in
+            self?.performModeSwitch(to: .allow, seed: seed)
+        }
+        let navigation = UINavigationController(rootViewController: setup)
+        present(navigation, animated: true)
+    }
+
+    /// 一次 update + synchronize 完成切换（原子写）。覆盖已存的另一套配置前先备份整个文件。
+    fileprivate func performModeSwitch(to target: LHConfigMode, seed: LHSwitchSeed) {
+        let defaults = LHUserDefaults.standard
+        if case .keep = seed {} else if let stash = defaults.dictionary(forKey: LHConfigMode.stashKey), !stash.isEmpty {
+            do { try LHConfigMigration.backup(LHPaths.preferencesURL()) } catch {
+                let alert = UIAlertController(title: String(localizationKey: "Could Not Save or Read Settings"),
+                                              message: String(localizationKey: "The backup could not be created, so nothing was changed.") + "\n\n" + error.localizedDescription,
+                                              preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+                present(alert, animated: true)
+                return
+            }
+        }
+        modeSwitchInFlight = true
+        reloadModeRow()
+        defaults.update(LHConfigMigration.switching(to: target, seed: seed))
+        let saved = defaults.synchronize()
+        modeSwitchInFlight = false
+        Haptics.warning()
+        tableView.reloadData()
+        guard saved else { showPreferenceError(); return }
+        let alert = UIAlertController(title: String(localizationKey: target == .allow ? "Allowlist Mode On" : "Denylist Mode On"),
+                                      message: String(localizationKey: "Running processes keep their current tweaks. Respring or reboot userspace to apply everywhere; App extensions and daemons apply the next time they start."),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+        present(alert, animated: true)
+    }
+
+    fileprivate func offerRepair() {
+        let alert = UIAlertController(title: String(localizationKey: "Repair Allowlist"),
+                                      message: String(localizationKey: "The default rule must block tweaks in allowlist mode. Restore it now?"),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Repair"), style: .default) { [weak self] _ in
+            let defaults = LHUserDefaults.standard
+            defaults.update(LHConfigMigration.repairingAllowDefault())
+            if !defaults.synchronize() { self?.showPreferenceError() }
+            self?.tableView.reloadData()
+        })
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    fileprivate func showBackups(from cell: UITableViewCell?) {
+        let url = LHPaths.preferencesURL()
+        let backups = LHConfigMigration.backups(of: url)
+        guard !backups.isEmpty else {
+            let alert = UIAlertController(title: String(localizationKey: "Restore Backup"),
+                                          message: String(localizationKey: "No backups yet. A backup is made automatically before a mode switch replaces a saved configuration."),
+                                          preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
+            present(alert, animated: true)
+            return
+        }
+        let sheet = UIAlertController(title: String(localizationKey: "Restore Backup"),
+                                      message: String(localizationKey: "Replaces the whole libhooker configuration, both modes included."),
+                                      preferredStyle: .actionSheet)
+        let parser = DateFormatter()
+        parser.locale = Locale(identifier: "en_US_POSIX")
+        parser.dateFormat = "yyyyMMdd-HHmmss"
+        let display = DateFormatter()
+        display.dateStyle = .medium
+        display.timeStyle = .medium
+        for backup in backups {
+            let stamp = String(backup.lastPathComponent.suffix(15))
+            let title = parser.date(from: stamp).map { display.string(from: $0) } ?? stamp
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                guard let self = self else { return }
+                let defaults = LHUserDefaults.standard
+                do {
+                    let tree = try LHConfigMigration.readBackup(backup)
+                    defaults.update { _ in tree }
+                    if !defaults.synchronize() { self.showPreferenceError() }
+                } catch {
+                    self.showPreferenceError()
+                }
+                Haptics.warning()
+                self.tableView.reloadData()
+            })
+        }
+        sheet.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        sheet.popoverPresentationController?.sourceView = cell ?? view
+        sheet.popoverPresentationController?.sourceRect = cell?.bounds ?? view.bounds
+        present(sheet, animated: true)
+    }
+}
+
+/// 首页「白名单模式」行：标题 + 按模式变化的副标题 + 开关。
+final class AllowlistModeCell: SettingsSwitchTableViewCell {
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .subtitle, reuseIdentifier: reuseIdentifier)
+        detailTextLabel?.numberOfLines = 0
+        detailTextLabel?.font = LHFont.footnote()
+        detailTextLabel?.lhAdjustsFontForContentSize()
+    }
+}
+
+extension UITableView.Style {
+    /// insetGrouped on iOS 13+, grouped before.
+    static var insetGroupedCompat: UITableView.Style {
+        if #available(iOS 13.0, *) { return .insetGrouped }
+        return .grouped
     }
 }
 
@@ -759,9 +1005,13 @@ enum ConfigSummary {
         let customizedBundles: Set<String>
         let customizedPaths: Set<String>
 
+        /// 1.6.0：只统计当前生效的 tweakconfigs（stashedTweakconfigs 不算），计数与标签跟着模式走。
+        let mode: LHConfigMode
+
         init() {
             let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
             self.configs = configs
+            mode = LHUserDefaults.standard.mode
             bundles = configs["bundles"] as? [String: Any] ?? [:]
             paths = configs["paths"] as? [String: Any] ?? [:]
             customizedBundles = Set(bundles.keys)
@@ -788,7 +1038,25 @@ enum ConfigSummary {
 
         /// The record the engine will select for this process (follows one redirect, falls back to default).
         func effectiveRecord(for service: LaunchService) -> [String: Any]? {
-            LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path)
+            LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path,
+                                                   allowlist: mode == .allow)
+        }
+
+        /// Whether the engine loads tweaks into this process (process gate; globals excluded).
+        func isEnabled(_ service: LaunchService) -> Bool {
+            LHProcessConfiguration.processEnabled(in: configs, bundle: service.bundle, path: service.path,
+                                                  allowlist: mode == .allow)
+        }
+
+        /// 白名单模式下「已允许」：有自己的记录（或跟随记录）且会注入。
+        func isAllowed(_ service: LaunchService) -> Bool { isCustomized(service) && isEnabled(service) }
+
+        /// Allowlist entries among bundle records / path records (for the Home counts).
+        var allowedBundles: Set<String> {
+            Set(customizedBundles.filter { isEnabled(LaunchService(name: "", path: "", bundle: $0)) })
+        }
+        var allowedPaths: Set<String> {
+            Set(customizedPaths.filter { isEnabled(LaunchService(name: "", path: $0, bundle: "")) })
         }
     }
 }

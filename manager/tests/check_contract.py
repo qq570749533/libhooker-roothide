@@ -65,7 +65,11 @@ assert "rename(temporary.path, url.path)" in store
 assert "pending.isEmpty" in store and "private var registered" in store
 assert "LHUserDefaults(loadImmediately: false)" in store
 assert "func reloadAsync" in store and "requestedGeneration == self.generation" in store
-assert "setProcessConfiguration" in store and "processChanges.removeAll()" in store
+assert "setProcessConfiguration" in store and "changes.removeAll()" in store
+assert "func update(_ transform:" in store and "maxConfigurationBytes" in store
+assert "static let maxConfigurationBytes = 4 * 1024 * 1024" in store
+engine = (ROOT.parent / "injector/injector.c").read_text(encoding="utf-8")
+assert "#define MAX_CONFIGURATION_BYTES (4 * 1024 * 1024)" in engine, "Configurator size limit must match the engine"
 assert plistlib.loads((APP / "Info.plist").read_bytes())["UIRequiredDeviceCapabilities"] == ["arm64"]
 launch = read(APP / "AppDelegate.swift")
 assert '"tweaksEnabled": true' in launch and '"webProcessTweaks": true' in launch
@@ -81,6 +85,7 @@ source_paths = [
     "UI/ConfigViewController.swift", "UI/LaunchServiceListView.swift",
     "UI/TweakCompatibilityList.swift", "Data Providers/launchd/launchd-list.m",
     "UI/AppExtensionListView.swift", "Configs/AppExtensionCatalog.swift",
+    "UI/AllowlistSetupViewController.swift", "Configs/LHConfigMigration.swift",
     "libhooker configurator-Bridging-Header.h",
 ]
 selected = "\n".join(roothide_source(read(APP / path)) for path in source_paths)
