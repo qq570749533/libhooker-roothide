@@ -1,48 +1,53 @@
-# libhooker roothide
+# libhooker for RootHide
 
-配置好 roothide `THEOS` 和 `build-config.mk` 指定的 iOS SDK 后，在仓库根目录编译、打包并安装：
+面向 iOS 15–17 RootHide 越狱（Dopamine RootHide）的 libhooker：Hook 引擎、插件加载器、安全模式，以及可选的插件管理器 libhooker Configurator。基于 CoolStar 的 libhooker 和 w2599 的 roothide 移植，由 Doimty 继续维护。
 
-```sh
-make do
+当前版本：**libhooker 1.6.9-36**，**Configurator 1.6.0**。
+
+## 安装
+
+在 Sileo / Zebra 中添加软件源：
+
+```
+https://doimty.github.io/
 ```
 
-默认构建发行版，包含 `arm64` 和 `arm64e`，最低系统版本由 `build-config.mk` 指定。通过 SSH 别名 `15` 安装，可用 `make do THEOS_DEVICE_IP=<地址或别名>` 指定设备。只打包用 `make package`，清理用 `make clean`，产物位于 `packages/`。
+然后安装 `libhooker`，需要按进程管理插件时再装 `libhooker Configurator`。也可以从 [Releases](https://github.com/doimty/libhooker-roothide/releases) 下载 DEB 手动安装。安装或升级后重启用户空间，已有进程才会载入新版。
 
-默认引擎为 `libdoimty.dylib`，兼容入口链接到同一引擎。使用 `./mybuild.sh 1` 构建并安装默认引擎，或使用 `./mybuild.sh 2` 仅构建打包 `libhooker.dylib`，不安装到设备；脚本会先清理旧产物。安装后从 bootstrap／越狱工具重启用户空间，使已有进程载入新版。
+libhooker 与 ElleKit、Substrate、Substitute 互斥，并以 `Provides` 方式满足依赖它们的插件。
 
-内存后端优先使用 bootstrap 提供的完整 `substrate_vm_protect`／`substrate_hook_memory` 接口。Dopamine 2.4.9.x 缺少这两个导出时，使用基于进程调试权限的本地 COW 后端；写入器在独立执行页中恢复目标页权限，支持修改补丁器自身所在页。
+## 特点
 
-包信息位于 `control`，安装布局与维护脚本位于 `layout/`。
+- **低开销加载**：加载器不再把 Hook 引擎强制载入每个进程；线程暂停与内存后端预热每进程一次；查询页权限只取简要信息，解决 Sileo 刷新、安装时整机卡顿的问题。
+- **RootHide 内存后端**：优先使用 bootstrap 提供的 `substrate_vm_protect` / `substrate_hook_memory`；缺失时（如 Dopamine 2.4.9.x）改用基于调试权限的本地 COW 写入，失败可回滚。
+- **iOS 15 适配**：现代 dyld 后端与共享缓存符号查询，不依赖 iOS 16 才有的 dyld 接口。
+- **兼容层**：提供 Substrate 与 ElleKit 接口，`TweakLoader.dylib` / `TweakInject.dylib` 指向 libhooker 加载器。
+- **安全模式**：SpringBoard 崩溃保护与安全模式界面。
 
-## 可选进程管理器
+## libhooker Configurator
 
-`manager/` 是基于 CoolStar libhooker Configurator 适配的独立附加包，支持按应用、SpringBoard 和后台进程启停插件，以及每进程插件允许/禁止列表。需要配置协议已接入的引擎 `1.6.9-23` 或更新版本；原先已验证正常的22版不读取这些设置。
+`manager/` 是基于 CoolStar libhooker Configurator 的独立附加包（1.6.0，需要 libhooker 1.6.9-23 或更新版本）：
+
+- 按 App、SpringBoard、系统进程启停插件，逐进程设置插件允许/禁止列表。
+- **白名单模式**：没有记录的进程一律不注入；未放行但装有插件的目标进程会以紫色标出。
+- App 扩展可**跟随宿主**设置（只跳一层）。
+- 配置损坏、符号链接、过大文件、外部写入时给出警告并可修复；支持重置和恢复备份、批量操作与左滑快捷操作。
+
+设置自动保存，在目标进程下次启动时生效。配置格式见 [配置模式](docs/configuration-modes.md)，集成说明见 [Configurator 集成](docs/configurator-roothide.md)。
+
+## 构建
+
+配置好 roothide 版 `THEOS` 和 `build-config.mk` 指定的 iOS SDK 后，在仓库根目录执行：
 
 ```sh
-bash manager/tests/run.sh
-make -C manager -f build-roothide.mk package
-python3 scripts/verify-configurator-package.py manager/packages/org.coolstar.libhooker-configurator_1.5.9_iphoneos-arm64e.deb
+make package          # 打包，产物在 packages/
+make do               # 编译、打包并安装到设备（默认 SSH 别名 15，可用 THEOS_DEVICE_IP 指定）
+make -C manager -f build-roothide.mk package   # 构建 Configurator，产物在 manager/packages/
 ```
 
-附加包输出位于 `manager/packages/`，不与引擎合包。设置自动保存，在目标进程下次启动时生效；管理器不会自动触发重启，也不安装旧的提权助手。App 使用 Xcode 自带 iOS SDK 并部署到15.0，底层引擎继续使用 `build-config.mk` 固定的 Theos SDK。配置协议和验证范围见 [集成说明](docs/configurator-roothide.md)。
+`./mybuild.sh 1` 构建并安装默认引擎，`./mybuild.sh 2` 只打包。也可以用 `codemagic.yaml` 在 Codemagic 上构建，流程会先跑宿主测试再打包。
 
-This product includes software developed by CoolStar. 原管理器许可证完整保留于 `manager/LICENSE`，此附加包仅面向 Procursus 基础环境的 RootHide。
-
-需要使用原上游构建方式时，执行 `make clean THEOS_PACKAGE_SCHEME=`，再执行 `make package THEOS_PACKAGE_SCHEME=`。
-
-## iOS 15 兼容候选
-
-本地候选将部署目标与固件依赖下限统一为 `15.0`，保留 iOS `17.3.1` SDK、`arm64` / `arm64e` 和 `< 18.0` 的依赖上限。这是构建及依赖范围，不代表该范围内的设备均已验收；新版 SDK 不要求部署目标与 SDK 版本相同。
-
-保留现代 dyld 后端、镜像引用管理和 roothide 内存后端，不因旧文件或注释而切回上游的私有句柄解码。`_dyld_get_dlopen_image_header` 自 iOS 16 才提供，缺失时先按 dyld 已加载镜像的完整路径匹配，再对磁盘别名做规范化回退；共享缓存镜像没有独立磁盘文件时，不再因 `realpath` 失败而被拒绝。`_dyld_image_*` 属长期公开 API，不解析 dlopen 句柄位。`/usr/lib/TweakLoader.dylib` 与 `/usr/lib/TweakInject.dylib` 使用相对链接指向 `libhooker/libinjector.dylib`，接入 RootHide 的固定加载入口，而不是指向 Hook 引擎。
-
-内存后端优先使用目标进程提供的完整 `substrate_vm_protect` / `substrate_hook_memory` 接口；两者均缺失时，尝试基于进程调试权限的本地 COW 后端。仅缺一项时保持提交失败，避免混用不完整的服务接口。独立执行页中的写入器负责拷贝和恢复原权限，恢复首次失败时在返回调用页之前额外重试一次，并保留首次错误码供事务回滚。初始化失败可在后续调用中重试，成功选择后固定使用同一成对后端。持续权限恢复失败并不具备通用同页返回保证，仍列为设备验收限制。dyld SPI、旧/新共享缓存符号表、实际 C / Objective-C Hook、插件加载和 SpringBoard 安全模式仍需在目标 iOS 15 环境验证。该候选仅面向 RootHide，不把降低版本号视为普通 rootless / rootful 适配。
-
-`1.6.9-36` 注入端支持 App 扩展跟随宿主（`inheritBundle`，只跳一次）和白名单模式（`configurationMode` = 1 时没有记录的进程一律不注入），配合 Configurator 1.6.0；格式约定见 [配置格式](docs/configuration-modes.md)。
-
-`1.6.9-35` 在 -32 基础上撤回 -28 的三处代码改动（加载器空目录提前返回与按路径识别 SpringBoard、镜像路径查询改回 dladdr、加载器恢复强制依赖引擎），保留 -29 到 -32 的引擎改动与改名。
-
-`1.6.9-32` 只改一处：内存后端查询页权限时 `mach_vm_region_recurse` 改用 short info（`VM_REGION_SUBMAP_SHORT_INFO_COUNT_64`），只取 `is_submap`/`protection`，不再让内核统计整个共享缓存区域的驻留/脏页；其余与 -31 相同，用于验证 refresh/targets 耗时是否下降。`1.6.9-31` 回退 `1.6.9-30`：用户反馈 -30 在 iOS 15.1.1 Dopamine RootHide 上越狱后黑屏无法启动，-29 正常；引擎、加载器与安装脚本整体回到 -29 代码（不含 Filter 缓存、锁外预解析、哈希线程表、脏区间写入、新增日志与 prerm），只在 -29 原有的 `libhooker commit:` debug 日志行后追加分段耗时（暂停、刷新、校验、中继、入口、恢复、收尾）。`1.6.9-29` 降低 Hook 引擎在已注入插件的进程里的开销：线程暂停与内存后端的预热改为每进程一次（原先每个 Hook 事务都重复），引擎加载时镜像登记只记 header、路径改为查询时解析（避免与镜像数平方相关的 dyld 查询），`MSFindSymbol(NULL, …)` 对共享缓存镜像不再逐个 dlopen/dlclose、先查内存符号表再读磁盘本地符号区；提交事务新增 debug 级耗时日志（`libhooker commit:`）便于在设备上测量。`1.6.9-28` 降低每个新进程的加载开销（加载器不再强制把 Hook 引擎载入每个进程，和 ElleKit 一致；插件目录为空时加载器不初始化 CoreFoundation；镜像登记改用路径查询，不再逐镜像 dladdr），修复 Sileo 刷新时大量 mv/chown/chmod 子进程导致的卡顿。此前版本基于上游 `w2599/libhooker-roothide` 1.6.9-25（含入口覆盖分析、共享缓存索引、系统子框架 header-relay 修复），合入本 fork 的 iOS 15 镜像查找、fork-state 修复与 Configurator；Dopamine 2 内存后端沿用本 fork 的增强移植（写入器内重试权限恢复）。移植范围、回归方法和剩余限制见 [移植记录](docs/upstream-memory-port.md)。
+需要原上游构建方式时，执行 `make clean THEOS_PACKAGE_SCHEME=` 后再 `make package THEOS_PACKAGE_SCHEME=`。
 
 ## 代码结构
 
@@ -84,3 +89,15 @@ bash scripts/build-device-image-lookup.sh
 本地测试与打包通过不代表设备验收完成。注入、安全模式和实际 Hook 行为仍需在目标设备上验证。构建中间文件位于 `.theos/`、`worker/`，发行包位于 `packages/`，均不纳入版本控制。
 
 `1.6.9-22+roothide` 是 iOS 15 镜像查找修复候选，不代表完整 ElleKit ABI 兼容或真机重启验收完成。崩溃地址与断言的对应关系、宿主回归覆盖和尚未验证的项目见 [调查记录](docs/ios15-launchd-lookup.md)。`worker/lh-image-probe` 在独立进程中查询 IOSurface 与两个私有符号，不安装 Hook、不写目标内存、不操作 launchd，也不会自动安装或运行到设备上。
+
+## 更新记录
+
+各版本改动见 [CHANGELOG](docs/CHANGELOG.md)，上游移植范围与剩余限制见 [移植记录](docs/upstream-memory-port.md)。
+
+## 致谢与许可
+
+- [CoolStar](https://github.com/coolstar) —— libhooker 与 libhooker Configurator 原作者。
+- [w2599](https://github.com/w2599/libhooker-roothide) —— libhooker 的 roothide 移植。
+- 本仓库在其基础上独立维护，保留完整提交历史。
+
+This product includes software developed by CoolStar. 许可证见 [LICENSE](LICENSE)，Configurator 原许可证完整保留于 `manager/LICENSE`。
