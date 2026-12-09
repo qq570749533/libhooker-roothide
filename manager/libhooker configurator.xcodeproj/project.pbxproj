@@ -29,6 +29,7 @@
 		F16EE73325C02154006FF2E6 /* ControlFileParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16EE72D25C02154006FF2E6 /* ControlFileParser.swift */; };
 		F16EE73425C02154006FF2E6 /* DpkgWrapper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16EE72F25C02154006FF2E6 /* DpkgWrapper.swift */; };
 		F16EE73A25C037E0006FF2E6 /* mountData.c in Sources */ = {isa = PBXBuildFile; fileRef = F16EE73925C037E0006FF2E6 /* mountData.c */; };
+		E1B6BBA75E54A25D4C9A82E3 /* AppExtensionCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B7F17A5D5621CB783C35A4F /* AppExtensionCatalog.swift */; };
 		F16EE73F25C0EF6B006FF2E6 /* LHUserDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16EE73E25C0EF6B006FF2E6 /* LHUserDefaults.swift */; };
 		F1F0FD33253F6B77001F20EF /* DeviceInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F0FD32253F6B77001F20EF /* DeviceInfo.swift */; };
 /* End PBXBuildFile section */
@@ -67,6 +68,7 @@
 		F16EE72F25C02154006FF2E6 /* DpkgWrapper.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = DpkgWrapper.swift; sourceTree = "<group>"; };
 		F16EE73825C037E0006FF2E6 /* mountData.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = mountData.h; sourceTree = "<group>"; };
 		F16EE73925C037E0006FF2E6 /* mountData.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = mountData.c; sourceTree = "<group>"; };
+		2B7F17A5D5621CB783C35A4F /* AppExtensionCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppExtensionCatalog.swift; sourceTree = "<group>"; };
 		F16EE73E25C0EF6B006FF2E6 /* LHUserDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LHUserDefaults.swift; sourceTree = "<group>"; };
 		F1F0FD32253F6B77001F20EF /* DeviceInfo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceInfo.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -260,6 +262,7 @@
 			children = (
 				F1F0FD32253F6B77001F20EF /* DeviceInfo.swift */,
 				F16EE73E25C0EF6B006FF2E6 /* LHUserDefaults.swift */,
+				2B7F17A5D5621CB783C35A4F /* AppExtensionCatalog.swift */,
 			);
 			path = Configs;
 			sourceTree = "<group>";
@@ -354,6 +357,7 @@
 				F110FFEE25C61EBC00658679 /* String+LocalizedHelpers.swift in Sources */,
 				F16EE72025C01110006FF2E6 /* Actions.swift in Sources */,
 				F16EE73F25C0EF6B006FF2E6 /* LHUserDefaults.swift in Sources */,
+				E1B6BBA75E54A25D4C9A82E3 /* AppExtensionCatalog.swift in Sources */,
 				E13638642613881D00698D55 /* CellsCollection.swift in Sources */,
 				E13638752613C17200698D55 /* LaunchServiceListView.swift in Sources */,
 				F16EE71725BFC8AE006FF2E6 /* launchd-list.m in Sources */,

@@ -753,6 +753,7 @@ enum ConfigSummary {
 
     /// 1.5.8：一次性取出的配置快照。列表搜索/滚动时复用同一份，不再每个判断都重新取字典。
     struct Snapshot {
+        private let configs: [String: Any]
         private let bundles: [String: Any]
         private let paths: [String: Any]
         let customizedBundles: Set<String>
@@ -760,6 +761,7 @@ enum ConfigSummary {
 
         init() {
             let configs = LHUserDefaults.standard.dictionary(forKey: "tweakconfigs") ?? [:]
+            self.configs = configs
             bundles = configs["bundles"] as? [String: Any] ?? [:]
             paths = configs["paths"] as? [String: Any] ?? [:]
             customizedBundles = Set(bundles.keys)
@@ -777,6 +779,16 @@ enum ConfigSummary {
             if !service.bundle.isEmpty, customizedBundles.contains(service.bundle) { return true }
             let path = LHPaths.logical(service.path)
             return !path.isEmpty && customizedPaths.contains(path)
+        }
+
+        /// 1.6.0：扩展的记录是 {inheritBundle: 宿主}（跟随宿主 App）。
+        func follows(_ service: LaunchService) -> Bool {
+            LHProcessConfiguration.inheritedHost(of: bundles[service.bundle] as? [String: Any], bundle: service.bundle) != nil
+        }
+
+        /// The record the engine will select for this process (follows one redirect, falls back to default).
+        func effectiveRecord(for service: LaunchService) -> [String: Any]? {
+            LHProcessConfiguration.effectiveRecord(in: configs, bundle: service.bundle, path: service.path)
         }
     }
 }
@@ -1278,6 +1290,7 @@ extension UIColor {
 
 /// App 配置页头部：图标、名称、标识、模式徽章。
 final class ProcessHeaderView: UIView {
+    private var currentIconBundle = ""
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let idLabel = UILabel()
@@ -1337,18 +1350,23 @@ final class ProcessHeaderView: UIView {
             return
         }
         let fallback: UIImage?
-        if service.bundle.isEmpty && service.path.isEmpty {
+        if service.isAppExtension {
+            fallback = SettingsIcon.make(AppExtensionCatalog.pointSymbols(service.extensionPoint), tint: .brand,
+                                         side: LH.Icon.header, pointSize: 36, glyph: 16)
+        } else if service.bundle.isEmpty && service.path.isEmpty {
             fallback = SettingsIcon.make(["slider.horizontal.3"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         } else if service.bundle.isEmpty {
             fallback = SettingsIcon.make(["gearshape.2.fill", "gear"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         } else {
             fallback = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
         }
-        iconView.image = AppIconLoader.cached(service.bundle) ?? fallback
-        if !service.bundle.isEmpty, AppIconLoader.cached(service.bundle) == nil {
-            let bundle = service.bundle
-            AppIconLoader.load(bundle) { [weak self] image in
-                guard let self = self, let image = image, self.idLabel.text == bundle else { return }
+        // 1.6.0：扩展页面用宿主 App 的图标（扩展没有自己的主屏幕图标）。
+        let iconBundle = service.iconBundle
+        currentIconBundle = iconBundle
+        iconView.image = AppIconLoader.cached(iconBundle) ?? fallback
+        if !iconBundle.isEmpty, AppIconLoader.cached(iconBundle) == nil {
+            AppIconLoader.load(iconBundle) { [weak self] image in
+                guard let self = self, let image = image, self.currentIconBundle == iconBundle else { return }
                 UIView.transition(with: self.iconView, duration: 0.15, options: .transitionCrossDissolve,
                                   animations: { self.iconView.image = image })
             }

@@ -14,6 +14,16 @@ struct LaunchService: Hashable {
     let name: String
     let path: String
     let bundle: String
+    /// Non-empty for an App extension (.appex): the containing app. Defaults keep memberwise calls intact.
+    var hostBundle: String = ""
+    var hostName: String = ""
+    var extensionPoint: String = ""
+
+    var isAppExtension: Bool { !hostBundle.isEmpty }
+    /// Lists show an extension as "Host › Extension".
+    var listName: String { isAppExtension ? (hostName.isEmpty ? hostBundle : hostName) + " › " + name : name }
+    /// Extensions have no Home screen icon of their own; use the host's.
+    var iconBundle: String { isAppExtension ? hostBundle : bundle }
 
     static let SpringBoard = LaunchService(name: String(localizationKey: "SpringBoard"),
                                            path: "/System/Library/CoreServices/SpringBoard.app/SpringBoard",
@@ -30,6 +40,10 @@ class LaunchServiceListView: BaseTableViewController {
     private var hiddenServices: [String: LaunchService] = [:]
     /// 1.5.9.4：配置里有记录、但设备上已没有这个 App 的 bundle id（首页计数包含它们）。
     private var orphanBundles = Set<String>()
+    /// 1.6.0：配置里有记录的 App 扩展（appex 的 bundle id → 带宿主的 LaunchService）。它们不是「未安装」。
+    private var extensionServices: [String: LaunchService] = [:]
+    /// 1.6.0：上一次 fetch 已经查过宿主的「多出来的 id」。只有查过且找不到的才算未安装（可左滑删除）。
+    private var resolvedExtras = Set<String>()
     /// 1.5.8：配置快照，在 updateSearchResults 开头取一次，cellForRow 复用。
     private var summary = ConfigSummary.Snapshot()
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
@@ -134,7 +148,7 @@ class LaunchServiceListView: BaseTableViewController {
         let service = self.service(at: indexPath)
         let orphan = isOrphan(service)
         cell.backgroundColor = ThemeManager.backgroundColour
-        cell.textLabel?.text = service.name
+        cell.textLabel?.text = service.listName
         cell.detailTextLabel?.text = orphan ? nil : (service.bundle.isEmpty ? service.path : service.bundle)
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
@@ -153,13 +167,13 @@ class LaunchServiceListView: BaseTableViewController {
             cell.imageView?.image = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand)
         } else if serviceFilter == .apps {
             let placeholder = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand)
-            cell.imageView?.image = AppIconLoader.cached(service.bundle) ?? placeholder
-            if AppIconLoader.cached(service.bundle) == nil, !AppIconLoader.isMissing(service.bundle) {
-                let bundle = service.bundle
+            cell.imageView?.image = AppIconLoader.cached(service.iconBundle) ?? placeholder
+            if AppIconLoader.cached(service.iconBundle) == nil, !AppIconLoader.isMissing(service.iconBundle) {
+                let bundle = service.iconBundle
                 AppIconLoader.load(bundle) { [weak self, weak cell] image in
                     guard let self = self, let cell = cell, let image = image,
                           let path = self.tableView.indexPath(for: cell),
-                          self.service(at: path).bundle == bundle, let imageView = cell.imageView else { return }
+                          self.service(at: path).iconBundle == bundle, let imageView = cell.imageView else { return }
                     // 1.5.8：占位图 → 真实图标交叉淡入，不再「跳」一下。
                     UIView.transition(with: imageView, duration: 0.15, options: .transitionCrossDissolve,
                                       animations: { imageView.image = image })
@@ -250,7 +264,7 @@ class LaunchServiceListView: BaseTableViewController {
 
 
     private func isOrphan(_ service: LaunchService) -> Bool {
-        serviceFilter == .apps && service.path.isEmpty && orphanBundles.contains(service.bundle)
+        serviceFilter == .apps && service.path.isEmpty && !service.isAppExtension && orphanBundles.contains(service.bundle)
     }
 
     override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
@@ -380,10 +394,14 @@ class LaunchServiceListView: BaseTableViewController {
         guard !isFetching else { refreshPending = true; return }
         isFetching = true
         let filter = serviceFilter
+        // Read on the main thread (LHUserDefaults is main-owned); resolve hosts in the background.
+        let configured = ConfigSummary.customizedBundles.subtracting([LaunchService.SpringBoard.bundle])
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var services: [LaunchService]
             var status: String?
             var hidden: [String: LaunchService] = [:]
+            var extensions: [String: LaunchService] = [:]
+            var extras = Set<String>()
             if filter == .apps {
                 var problems = ScanProblems()
                 services = LSApplicationWorkspace.default().allInstalledApplications().compactMap {
@@ -392,6 +410,14 @@ class LaunchServiceListView: BaseTableViewController {
                 if services.isEmpty { status = String(localizationKey: "No visible applications were found. The application list may be unavailable.") }
                 if let errors = problems.footer(title: String(localizationKey: "Some applications were skipped:")) {
                     status = (status.map { $0 + "\n\n" } ?? "") + errors
+                }
+                // 1.6.0：记录里多出来的 id 先查是不是某个已安装 App 的扩展，避免被当成「未安装」误删。
+                let installed = services + Array(hidden.values)
+                extras = configured.subtracting(installed.map { $0.bundle })
+                for identifier in extras {
+                    if let info = AppExtensionCatalog.resolve(identifier, installedApps: installed) {
+                        extensions[identifier] = info.service
+                    }
                 }
             } else {
                 #if LHC_ROOTHIDE
@@ -423,6 +449,8 @@ class LaunchServiceListView: BaseTableViewController {
                 }
                 self.services = services
                 self.hiddenServices = hidden
+                self.extensionServices = extensions
+                self.resolvedExtras = extras
                 self.listStatus = status
                 self.updateSearchResults(for: self.searchController)
                 self.refreshControl?.endRefreshing()
@@ -447,13 +475,16 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
             let extra = summary.customizedBundles
                 .subtracting([LaunchService.SpringBoard.bundle])
                 .subtracting(listed)
-            orphanBundles = extra.filter { hiddenServices[$0] == nil }
-            let matches: (LaunchService) -> Bool = {
-                text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
+            // 1.6.0：扩展记录不是孤儿；还没查过宿主的新 id 也先不算（下次 fetch 再定），只有查过且找不到的才可删除。
+            orphanBundles = extra.filter {
+                hiddenServices[$0] == nil && extensionServices[$0] == nil && resolvedExtras.contains($0)
             }
-            let others = extra.map { hiddenServices[$0] ?? LaunchService(name: $0, path: "", bundle: $0) }
+            let matches: (LaunchService) -> Bool = {
+                text.isEmpty || $0.listName.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
+            }
+            let others = extra.map { hiddenServices[$0] ?? extensionServices[$0] ?? LaunchService(name: $0, path: "", bundle: $0) }
                 .filter(matches)
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                .sorted { $0.listName.localizedCaseInsensitiveCompare($1.listName) == .orderedAscending }
             customizedServices += others
         }
         updateSegmentHeader()
@@ -530,6 +561,7 @@ final class SpacerHeader: UIView {}
 enum StatusChip {
     static func content(for service: LaunchService, in summary: ConfigSummary.Snapshot) -> (text: String, color: UIColor)? {
         guard summary.isCustomized(service) else { return nil }
+        if summary.follows(service) { return (String(localizationKey: "Following Host"), .lhAccent) }
         let off = summary.record(for: service)?["enableTweaks"] as? Bool == false
         return off ? (String(localizationKey: "Tweaks Off"), LH.Color.dangerText) : (String(localizationKey: "Customized"), .lhAccent)
     }
