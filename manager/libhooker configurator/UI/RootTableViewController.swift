@@ -1329,6 +1329,60 @@ final class ProcessHeaderView: UIView {
     }
 }
 
+/// 1.5.9：从首页进入的列表页（应用、守护进程、插件兼容性）顶部的页面图标，跟随首页该行的图标
+/// （同一组 SF Symbol、超椭圆、品牌紫渐变）。做法与 ProcessHeaderView 的默认配置图标相同：
+/// SettingsIcon.make 按 84pt 表头尺寸渲染，放进居中的 84pt 圆角（continuous）图片视图。
+/// 可在图标下方放一个附属控件（列表页的分段控件）。
+final class PageIconHeaderView: UIView {
+    let hasAccessory: Bool
+
+    /// 与首页行图标同一组符号，按表头尺寸渲染；iOS 13 以下返回 nil（不显示表头图标）。
+    static func icon(_ symbols: [String]) -> UIImage? {
+        SettingsIcon.make(symbols, tint: .brand, side: LH.Icon.header, pointSize: 36, glyph: 16)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    init(icon: UIImage, accessory: UIView?, accessoryHeight: CGFloat = LH.Size.segment, width: CGFloat) {
+        hasAccessory = accessory != nil
+        var height = LH.Space.m + LH.Icon.header + LH.Space.m
+        if accessory != nil { height += accessoryHeight + LH.Space.m }
+        super.init(frame: CGRect(x: 0, y: 0, width: width, height: height))
+        preservesSuperviewLayoutMargins = true
+        let iconView = UIImageView(image: icon)
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        iconView.contentMode = .scaleAspectFit
+        iconView.layer.cornerRadius = LH.Radius.icon(LH.Icon.header)
+        if #available(iOS 13.0, *) { iconView.layer.cornerCurve = .continuous }
+        iconView.clipsToBounds = true
+        addSubview(iconView)
+        var constraints = [
+            iconView.widthAnchor.constraint(equalToConstant: LH.Icon.header),
+            iconView.heightAnchor.constraint(equalToConstant: LH.Icon.header),
+            iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
+            iconView.topAnchor.constraint(equalTo: topAnchor, constant: LH.Space.m)
+        ]
+        if let accessory = accessory {
+            // 宽度为 0（尚未布局）时也不冲突：trailing/bottom 取 999，表格布局后会把表头拉到正确宽度。
+            accessory.removeFromSuperview()
+            accessory.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(accessory)
+            let trailing = accessory.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor)
+            trailing.priority = UILayoutPriority(999)
+            let bottom = accessory.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -LH.Space.m)
+            bottom.priority = UILayoutPriority(999)
+            constraints += [
+                accessory.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
+                trailing,
+                accessory.topAnchor.constraint(equalTo: iconView.bottomAnchor, constant: LH.Space.m),
+                bottom,
+                accessory.heightAnchor.constraint(equalToConstant: accessoryHeight)
+            ]
+        }
+        NSLayoutConstraint.activate(constraints)
+    }
+}
+
 final class PaddedLabel: UILabel {
     var insets = UIEdgeInsets(top: 3, left: 9, bottom: 3, right: 9) {
         didSet { invalidateIntrinsicContentSize() }

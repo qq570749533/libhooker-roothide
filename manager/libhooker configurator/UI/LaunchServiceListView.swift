@@ -35,6 +35,10 @@ class LaunchServiceListView: BaseTableViewController {
     private var segmentDefaultsKey: String {
         "LHCListShowsCustomized." + (serviceFilter == .apps ? "apps" : "daemons")
     }
+    /// 1.5.9：页面顶部图标，跟随首页「应用程序 / 守护进程」行的图标（同符号、超椭圆、品牌紫）。
+    private lazy var pageIcon: UIImage? = PageIconHeaderView.icon(serviceFilter == .apps
+        ? ["square.grid.2x2.fill", "square.grid.2x2", "app.fill"]
+        : ["cpu", "gearshape.2.fill"])
     private var sectionLists: [[LaunchService]] {
         if customizedServices.isEmpty || !showCustomized { return [visibleServices] }
         return [customizedServices]
@@ -172,7 +176,19 @@ class LaunchServiceListView: BaseTableViewController {
     }
 
     /// 有自定义项时显示分段控件（带数量），没有时去掉表头留白直接列出全部。
+    /// 1.5.9：表头顶部显示页面图标（与首页该行一致），分段控件在图标下方；iOS 13 以下无图标，沿用原表头。
     private func updateSegmentHeader() {
+        if let icon = pageIcon {
+            let hasSegment = !customizedServices.isEmpty
+            if hasSegment {
+                segment.setTitle(String(localizationKey: "Customized Only") + " \(customizedServices.count)", forSegmentAt: 0)
+                segment.setTitle(String(localizationKey: "All") + " \(visibleServices.count)", forSegmentAt: 1)
+            }
+            if let header = tableView.tableHeaderView as? PageIconHeaderView, header.hasAccessory == hasSegment { return }
+            tableView.tableHeaderView = PageIconHeaderView(icon: icon, accessory: hasSegment ? segment : nil,
+                                                           width: tableView.bounds.width)
+            return
+        }
         guard !customizedServices.isEmpty else {
             if !(tableView.tableHeaderView is SpacerHeader) {
                 tableView.tableHeaderView = SpacerHeader(frame: CGRect(x: 0, y: 0, width: 0, height: CGFloat.leastNonzeroMagnitude))
@@ -217,7 +233,7 @@ class LaunchServiceListView: BaseTableViewController {
             }
         }
         // 表头在 tableView 宽度确定后再对齐一次宽度。
-        if let header = tableView.tableHeaderView, header.subviews.first === segment,
+        if let header = tableView.tableHeaderView, header.subviews.first === segment || header is PageIconHeaderView,
            tableView.bounds.width > 0, header.frame.width != tableView.bounds.width {
             header.frame.size.width = tableView.bounds.width
             tableView.tableHeaderView = header
@@ -225,8 +241,10 @@ class LaunchServiceListView: BaseTableViewController {
     }
 
     // 1.5.8：有分段表头时由表头底部 12pt 提供间距；没有时留 12pt。
+    // 1.5.9：图标表头底部同样自带 12pt。
     override func tableView(_ tableView: UITableView, heightForHeaderInSection section: Int) -> CGFloat {
-        tableView.tableHeaderView?.subviews.first === segment ? CGFloat.leastNonzeroMagnitude : LH.Space.m
+        let header = tableView.tableHeaderView
+        return header?.subviews.first === segment || header is PageIconHeaderView ? CGFloat.leastNonzeroMagnitude : LH.Space.m
     }
 
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
