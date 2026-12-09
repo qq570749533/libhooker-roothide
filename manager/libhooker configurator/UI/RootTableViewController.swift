@@ -865,11 +865,11 @@ final class StatusHeroCell: UITableViewCell {
     private let card = GradientView()
     private var cardTop = NSLayoutConstraint()
 
-    /// 1.5.9.1：大字体下右上角「作者」按钮与头图卡片贴得太紧，卡片顶部按字号留出间距；默认字号不变。
+    /// 1.5.9.1：大字体下右上角「作者」按钮与头图卡片贴得太紧，卡片顶部间距随动态字体连续放大
+    /// （正文字号每大 1pt 多留 2pt，上限 24pt）；默认字号及更小时为 0，与原来一致。
     static func topGap(for traits: UITraitCollection) -> CGFloat {
-        let category = traits.preferredContentSizeCategory
-        if category.isAccessibilityCategory { return LH.Space.l }
-        return category > .large ? LH.Space.m : 0
+        let body = UIFontMetrics(forTextStyle: .body).scaledValue(for: 17, compatibleWith: traits)
+        return min(LH.Space.xl, max(0, ((body - 17) * 2).rounded()))
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
