@@ -271,6 +271,23 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
+        // 1.6.0 白名单：会被注入的进程整行淡紫高亮（在「全部」里也已排到最前）。
+        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), summary.isAllowed(service(at: indexPath)) {
+            cell.backgroundView?.backgroundColor = Self.allowedRowColor
+        }
+    }
+
+    @available(iOS 13.0, *)
+    private static let allowedRowColor = UIColor { trait in
+        func rgba(_ color: UIColor) -> (CGFloat, CGFloat, CGFloat) {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            color.resolvedColor(with: trait).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return (r, g, b)
+        }
+        let base = rgba(.secondarySystemGroupedBackground), tint = rgba(.lhAccent)
+        let k: CGFloat = trait.userInterfaceStyle == .dark ? 0.22 : 0.10
+        return UIColor(red: base.0 + (tint.0 - base.0) * k, green: base.1 + (tint.1 - base.1) * k,
+                       blue: base.2 + (tint.2 - base.2) * k, alpha: 1)
     }
 
 
@@ -581,6 +598,10 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
         }
         // 1.6.0：白名单模式下这一段是「已允许」——有记录且会注入的进程。
         customizedServices = visibleServices.filter { summary.mode == .allow ? summary.isAllowed($0) : summary.isCustomized($0) }
+        // 1.6.0 白名单：「全部」里会被注入的排到最前（各自保持原来的字母顺序）。
+        if summary.mode == .allow {
+            visibleServices = visibleServices.filter { summary.isAllowed($0) } + visibleServices.filter { !summary.isAllowed($0) }
+        }
         if serviceFilter == .apps, !services.isEmpty {
             // 1.5.9.4：与首页计数一致——配置里的每条 App 记录都列出来（隐藏 App 照常可进；未安装的标「未安装」）。
             let listed = Set(services.map { $0.bundle })
