@@ -38,6 +38,9 @@ class RootTableViewController: BaseTableViewController {
     /// 1.6.0：黑/白名单切换在左上角（与右上角「作者」对称），切换写入期间不可操作。
     private var modeSwitchInFlight = false
     private var modeItem: UIBarButtonItem?
+    private var creditsItem: UIBarButtonItem?
+    /// 头图滑到左右上角按钮下面时按钮淡出，顶栏背景出现后再按同一进度淡回（见 updateScrollChrome）。
+    private var barButtonAlpha: CGFloat = 1
     private let titleLabel = UILabel()
     /// 1.5.9：titleView 换成透明容器，标题 alpha 设在容器里的 label 上。导航栏在 push/pop（含侧滑返回、
     /// 取消侧滑）时会自己把 titleView 的 alpha 动画到 1，直接淡 titleView 会被系统改回来，标题就忽闪。
@@ -104,6 +107,7 @@ class RootTableViewController: BaseTableViewController {
                                           target: self, action: #selector(showCredits))
         }
         creditsItem.accessibilityLabel = String(localizationKey: "Credits")
+        self.creditsItem = creditsItem
         #if LHC_ROOTHIDE
         navigationItem.rightBarButtonItem = creditsItem
         installModeItem()
@@ -228,6 +232,18 @@ class RootTableViewController: BaseTableViewController {
         }
         titleLabel.alpha = progress
         barProgress = progress
+        // 头图（紫色卡片）顶边滑进顶栏 16pt 内时左右按钮淡出；头图底边过了顶栏、顶栏背景出现时随 progress 淡回。
+        if #available(iOS 13.0, *), tableView.numberOfSections > 0, tableView.numberOfRows(inSection: 0) > 0 {
+            let hero = tableView.rectForRow(at: IndexPath(row: 0, section: 0))
+            let heroTop = hero.minY + StatusHeroCell.topGap(for: traitCollection)
+                - tableView.contentOffset.y - tableView.adjustedContentInset.top
+            let fadeOut = max(0, min(1, (heroTop + 16) / 16))
+            let alpha = (max(fadeOut, progress) * 20).rounded() / 20   // 5% 一档，避免每帧改 tintColor
+            if alpha != barButtonAlpha {
+                barButtonAlpha = alpha
+                applyBarButtonTint()
+            }
+        }
         if #available(iOS 13.0, *) {
             if !transparentAppearanceSet {
                 transparentAppearanceSet = true
@@ -664,11 +680,20 @@ extension RootTableViewController {
         updateModeItem()
     }
 
+    /// 左右上角按钮的颜色带上 barButtonAlpha（UIBarButtonItem 没有 alpha，用 tintColor 的透明度）。
+    fileprivate func applyBarButtonTint() {
+        let alpha = barButtonAlpha
+        modeItem?.tintColor = (needsRepair ? UIColor.systemOrange : UIColor.lhAccent).withAlphaComponent(alpha)
+        if #available(iOS 13.0, *), creditsItem?.image != nil {
+            creditsItem?.tintColor = UIColor.lhAccent.withAlphaComponent(alpha)
+        }
+    }
+
     fileprivate func updateModeItem() {
         guard let item = modeItem else { return }
         let allowlist = LHUserDefaults.standard.mode == .allow
         item.isEnabled = preferencesReady && !modeSwitchInFlight
-        item.tintColor = needsRepair ? .systemOrange : .lhAccent
+        applyBarButtonTint()
         item.accessibilityLabel = String(localizationKey: allowlist ? "Allowlist Mode" : "Denylist Mode")
         item.accessibilityHint = String(localizationKey: allowlist ? "Switch to Denylist Mode" : "Switch to Allowlist Mode")
     }
