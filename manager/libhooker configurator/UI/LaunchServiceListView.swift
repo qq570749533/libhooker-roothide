@@ -37,7 +37,41 @@ extension LaunchService {
     static func isSystemService(_ bundle: String) -> Bool { bundle.hasPrefix("com.apple.WebKit.") }
 }
 
+/// 1.6.0：已装插件的 Filter 直接点名的进程（Bundles 里的 bundle id、Executables 里的可执行文件名）。
+/// 只看点名，不展开 com.apple.UIKit 这类框架过滤（那会命中所有 App）；Classes 需要运行时，忽略。
+struct TweakTargets {
+    private(set) var bundles: [String: Int] = [:]
+    private(set) var executables: [String: Int] = [:]
+
+    static func scan() -> TweakTargets {
+        var targets = TweakTargets()
+        let directory = LHPaths.jailbreak("/usr/lib/TweakInject")
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return targets }
+        let dylibs = Set(names.filter { $0.hasSuffix(".dylib") }.map { String($0.dropLast(6)) })
+        for name in names where name.hasSuffix(".plist") && dylibs.contains(String(name.dropLast(6))) {
+            let url = URL(fileURLWithPath: directory).appendingPathComponent(name)
+            guard let data = try? Data(contentsOf: url),
+                  let plist = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any],
+                  let filter = plist["Filter"] as? [String: Any] else { continue }
+            for id in Set(filter["Bundles"] as? [String] ?? []) { targets.bundles[id, default: 0] += 1 }
+            for exe in Set((filter["Executables"] as? [String] ?? []).map { $0.lowercased() }) { targets.executables[exe, default: 0] += 1 }
+        }
+        return targets
+    }
+
+    /// 点名这个进程的插件数（0 = 没有插件会 hook 它）。
+    func count(for service: LaunchService) -> Int {
+        let byBundle = service.bundle.isEmpty ? 0 : bundles[service.bundle] ?? 0
+        let exe = (service.path as NSString).lastPathComponent.lowercased()
+        let byExe = exe.isEmpty ? 0 : executables[exe] ?? 0
+        return max(byBundle, byExe)
+    }
+    func isTargeted(_ service: LaunchService) -> Bool { count(for: service) > 0 }
+}
+
 class LaunchServiceListView: BaseTableViewController {
+    /// 1.6.0：白名单下高亮、置顶「会被插件 hook」的进程（Filter 点名）。
+    private var tweakTargets = TweakTargets()
     public var serviceFilter: LaunchServiceFilter?
     private var services: [LaunchService] = []
     private var visibleServices: [LaunchService] = []
@@ -271,8 +305,8 @@ class LaunchServiceListView: BaseTableViewController {
 
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
-        // 1.6.0 白名单：会被注入的进程整行淡紫高亮（在「全部」里也已排到最前）。
-        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), summary.isAllowed(service(at: indexPath)) {
+        // 1.6.0 白名单：已装插件会 hook 的进程整行淡紫高亮（在「全部」里也已排到最前）。
+        if #available(iOS 13.0, *), allowlist, !isOrphan(service(at: indexPath)), tweakTargets.isTargeted(service(at: indexPath)) {
             cell.backgroundView?.backgroundColor = Self.allowedRowColor
         }
     }
@@ -309,6 +343,14 @@ class LaunchServiceListView: BaseTableViewController {
                                       message: String(format: String(localizationKey: "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results."),
                                                       targets.count, targets.count - toAllow.count, toAllow.count),
                                       preferredStyle: .alert)
+            let hooked = toAllow.filter { tweakTargets.isTargeted($0) }
+            if !hooked.isEmpty {
+                alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Allow Highlighted (%d)"), hooked.count), style: .default) { [weak self] _ in
+                    self?.applyBulk(hooked) { defaults, service in
+                        defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path)
+                    }
+                })
+            }
             if !toAllow.isEmpty {
                 alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Allow All (%d)"), toAllow.count), style: .default) { [weak self] _ in
                     self?.applyBulk(toAllow) { defaults, service in
@@ -525,6 +567,7 @@ class LaunchServiceListView: BaseTableViewController {
             var hidden: [String: LaunchService] = [:]
             var extensions: [String: LaunchService] = [:]
             var extras = Set<String>()
+            let targets = TweakTargets.scan()
             if filter == .apps {
                 var problems = ScanProblems()
                 services = LSApplicationWorkspace.default().allInstalledApplications().compactMap {
@@ -560,6 +603,7 @@ class LaunchServiceListView: BaseTableViewController {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 self.isFetching = false
+                self.tweakTargets = targets
                 guard self.isVisible else {
                     self.refreshPending = false
                     self.refreshControl?.endRefreshing()
@@ -598,9 +642,10 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
         }
         // 1.6.0：白名单模式下这一段是「已允许」——有记录且会注入的进程。
         customizedServices = visibleServices.filter { summary.mode == .allow ? summary.isAllowed($0) : summary.isCustomized($0) }
-        // 1.6.0 白名单：「全部」里会被注入的排到最前（各自保持原来的字母顺序）。
+        // 1.6.0 白名单：已装插件会 hook 的进程排到最前（各自保持原来的字母顺序）。
         if summary.mode == .allow {
-            visibleServices = visibleServices.filter { summary.isAllowed($0) } + visibleServices.filter { !summary.isAllowed($0) }
+            let targets = tweakTargets
+            visibleServices = visibleServices.filter { targets.isTargeted($0) } + visibleServices.filter { !targets.isTargeted($0) }
         }
         if serviceFilter == .apps, !services.isEmpty {
             // 1.5.9.4：与首页计数一致——配置里的每条 App 记录都列出来（隐藏 App 照常可进；未安装的标「未安装」）。

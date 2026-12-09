@@ -215,3 +215,4 @@
 "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results." = "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results.";
 "Enable All (%d)" = "Enable All (%d)";
 "Disable All (%d)" = "Disable All (%d)";
+"Allow Highlighted (%d)" = "Allow Highlighted (%d)";

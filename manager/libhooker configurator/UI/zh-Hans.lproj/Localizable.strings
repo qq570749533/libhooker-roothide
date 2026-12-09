@@ -199,3 +199,4 @@
 "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results." = "当前列表 %d 个，其中 %d 个已关闭插件。只作用于当前显示的列表（含搜索结果）。";
 "Enable All (%d)" = "全部开启插件（%d）";
 "Disable All (%d)" = "全部关闭插件（%d）";
+"Allow Highlighted (%d)" = "允许高亮的（%d）";
