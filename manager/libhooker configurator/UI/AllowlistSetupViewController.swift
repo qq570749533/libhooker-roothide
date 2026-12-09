@@ -25,7 +25,10 @@ final class AllowlistSetupViewController: UITableViewController {
         Recommendation(key: LHProcessKey(bundle: LaunchService.SpringBoard.bundle, path: LaunchService.SpringBoard.path),
                        nameKey: "SpringBoard", symbols: ["house.fill"]),
         Recommendation(key: LHProcessKey(bundle: "com.apple.Preferences", path: ""),
-                       nameKey: "Settings", symbols: ["gearshape.fill", "gear"])
+                       nameKey: "Settings", symbols: ["gearshape.fill", "gear"]),
+        // 白名单下网页插件也要单独允许 WebContent（「网页插件」总开关只是额外的一道门）。
+        Recommendation(key: LHProcessKey(bundle: "com.apple.WebKit.WebContent", path: ""),
+                       nameKey: "Web Content", symbols: ["globe"])
     ]
     private var selected = Set<LHProcessKey>()
     private var installedIdentifiers: [String]?
@@ -41,8 +44,10 @@ final class AllowlistSetupViewController: UITableViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Switch"), style: .done,
                                                             target: self, action: #selector(confirm))
         // 推荐项默认勾选；在当前黑名单里被关闭的默认不勾。
+        let webTweaks = LHUserDefaults.standard.bool(forKey: "webProcessTweaks")
         for item in recommendations where LHProcessConfiguration.processEnabled(in: active, bundle: item.key.bundle,
                                                                               path: item.key.path, allowlist: false) {
+            if LaunchService.isSystemService(item.key.bundle) && !webTweaks { continue }
             selected.insert(item.key)
         }
         DispatchQueue.global(qos: .userInitiated).async {

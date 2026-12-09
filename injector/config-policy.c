@@ -45,9 +45,11 @@ static CFDictionaryRef select_record(CFDictionaryRef preferences,
         record = as_dictionary(field(bundles, bundleIdentifier));
         CFStringRef target = record ? inherit_target(record, bundleIdentifier) : NULL;
         if (target) {
-            // Exactly one hop: the host's own inheritBundle is not followed, and a
-            // missing host falls back to default without consulting path records.
+            // Exactly one hop: a host record that itself inherits is treated as no host
+            // record (never followed, never read as an empty "load everything" record),
+            // and a missing host falls back to default without consulting path records.
             CFDictionaryRef host = as_dictionary(field(bundles, target));
+            if (host && inherit_target(host, target)) host = NULL;
             return host ? host : fallback;
         }
     }

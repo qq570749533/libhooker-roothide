@@ -153,7 +153,11 @@ enum LHProcessConfiguration {
                                 allowlist: Bool = false) -> [String: Any]? {
         let fallback = allowlist ? nil : configs["default"] as? [String: Any]
         if let own = ownRecord(in: configs, bundle: bundle), let host = inheritedHost(of: own, bundle: bundle) {
-            return ownRecord(in: configs, bundle: host) ?? fallback
+            // A host record that itself inherits counts as no host record (engine: one hop only,
+            // and never read as an empty "load everything" record).
+            guard let hostRecord = ownRecord(in: configs, bundle: host),
+                  inheritedHost(of: hostRecord, bundle: host) == nil else { return fallback }
+            return hostRecord
         }
         if allowlist {
             if let own = ownRecord(in: configs, bundle: bundle) { return own }
@@ -182,16 +186,38 @@ enum LHProcessConfiguration {
         let selected: Set<String>
     }
 
+    /// The tweak list exactly as the engine accepts it (config-policy.c validate_entry): a dictionary
+    /// whose every key is a tweak filename and every value a boolean. Anything else makes the engine
+    /// ignore the whole list (no restriction), so nil here.
+    static func validTweakList(_ value: Any?) -> [String: Bool]? {
+        guard let raw = value as? [String: Any] else { return nil }
+        var list: [String: Bool] = [:]
+        for (name, value) in raw {
+            guard isTweakFilename(name), let flag = LHStrict.bool(value) else { return nil }
+            list[name] = flag
+        }
+        return list
+    }
+
+    /// True when customConfig is on but the engine ignores the list as malformed.
+    static func hasIgnoredTweakList(_ record: [String: Any]?) -> Bool {
+        guard let record, LHStrict.bool(record["customConfig"]) == true else { return false }
+        return validTweakList(record["tweakConfigs"]) == nil
+    }
+
     static func effect(of record: [String: Any]?) -> Effect {
         let record = record ?? [:]
+        let unrestricted = Effect(enabled: true, custom: false, allowList: false, selected: [])
         guard LHStrict.bool(record["enableTweaks"]) ?? true else {
             return Effect(enabled: false, custom: false, allowList: false, selected: [])
         }
-        let custom = LHStrict.bool(record["customConfig"]) ?? false
-        guard custom else { return Effect(enabled: true, custom: false, allowList: false, selected: []) }
-        let selected = Set((record["tweakConfigs"] as? [String: Any] ?? [:])
-            .filter { LHStrict.bool($0.value) == true }.keys)
-        return Effect(enabled: true, custom: true, allowList: LHStrict.int(record["allowDeny"]) == 0, selected: selected)
+        guard LHStrict.bool(record["customConfig"]) ?? false,
+              let list = validTweakList(record["tweakConfigs"]) else { return unrestricted }
+        let allowList = LHStrict.int(record["allowDeny"]) == 0
+        let selected = Set(list.filter { $0.value }.keys)
+        // A deny list that selects nothing loads every tweak, the same as no list.
+        if !allowList && selected.isEmpty { return unrestricted }
+        return Effect(enabled: true, custom: true, allowList: allowList, selected: selected)
     }
 
     /// True when storing `record` for this process changes what the engine does compared with having no
@@ -225,6 +251,19 @@ enum LHProcessConfiguration {
     static func isTweakFilename(_ name: String) -> Bool {
         name.hasSuffix(".dylib") && name.count > ".dylib".count &&
             !name.contains("/") && !name.contains("\\") && !name.contains("\0")
+    }
+}
+
+extension LHUserDefaults {
+    /// Allowlist "remove": drop the process's own record. If an enabled path record would still let it
+    /// load tweaks, store a blocking bundle record over it instead (never delete the path record, which
+    /// other processes sharing the executable may rely on).
+    func removeFromAllowlist(bundle: String, path: String) {
+        let configs = dictionary(forKey: "tweakconfigs") ?? [:]
+        let base = LHProcessConfiguration.setting(nil, in: configs, bundle: bundle, path: path)
+        let stillAllowed = LHProcessConfiguration.processEnabled(in: base, bundle: bundle, path: path, allowlist: true)
+        setProcessConfiguration(stillAllowed && !bundle.isEmpty ? LHConfigMigrationDefaults.blocked : nil,
+                                bundle: bundle, path: path)
     }
 }
 

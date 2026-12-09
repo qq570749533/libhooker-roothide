@@ -480,13 +480,23 @@ static void test_extension_records(void) {
     CFDictionarySetValue(value.bundles, host, CFSTR("not a record"));
     expect(value.preferences, widget, widgetPath, true, true, true, true);
 
-    /* Exactly one hop: the host's own inheritBundle is not resolved. */
+    /* Exactly one hop: the host's own inheritBundle is not resolved, and a host record
+       that itself inherits counts as no host record (default), never as an empty record. */
     hostRecord = child_dictionary(value.bundles, host);
     CFDictionarySetValue(hostRecord, CFSTR("inheritBundle"), CFSTR("com.example.other"));
     CFMutableDictionaryRef other = child_dictionary(value.bundles, CFSTR("com.example.other"));
     CFDictionarySetValue(other, CFSTR("enableTweaks"), kCFBooleanFalse);
     expect(value.preferences, widget, widgetPath, true, true, true, true);
     expect(value.preferences, host, NULL, false, false, false, false);
+    CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, false, false, false, false);
+    CFDictionaryRemoveValue(value.defaults, CFSTR("enableTweaks"));
+    /* A host record whose inheritBundle names itself is an ordinary record. */
+    CFDictionarySetValue(hostRecord, CFSTR("inheritBundle"), host);
+    CFDictionarySetValue(hostRecord, CFSTR("enableTweaks"), kCFBooleanFalse);
+    expect(value.preferences, widget, widgetPath, false, false, false, false);
+    CFDictionaryRemoveValue(hostRecord, CFSTR("enableTweaks"));
+    CFDictionarySetValue(hostRecord, CFSTR("inheritBundle"), CFSTR("com.example.other"));
 
     /* Self, empty, and non-string redirects leave an ordinary record. */
     CFDictionaryRemoveValue(hostRecord, CFSTR("inheritBundle"));
@@ -547,6 +557,14 @@ static void test_allowlist_mode(void) {
     CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.app"));
     CFDictionarySetValue(value.defaults, CFSTR("enableTweaks"), kCFBooleanTrue);
     expect(value.preferences, CFSTR("com.example.app.widget"), NULL, false, false, false, false);
+    /* Chained follow (widget -> app -> other): blocked, even though other is listed. */
+    CFMutableDictionaryRef chained = child_dictionary(value.bundles, CFSTR("com.example.app"));
+    CFDictionarySetValue(chained, CFSTR("inheritBundle"), CFSTR("com.example.other"));
+    CFMutableDictionaryRef listedOther = child_dictionary(value.bundles, CFSTR("com.example.other"));
+    CFDictionarySetValue(listedOther, CFSTR("enableTweaks"), kCFBooleanTrue);
+    expect(value.preferences, CFSTR("com.example.app.widget"), NULL, false, false, false, false);
+    CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.app"));
+    CFDictionaryRemoveValue(value.bundles, CFSTR("com.example.other"));
     /* Global and WebContent gates still win over an allowed record. */
     CFMutableDictionaryRef web = child_dictionary(value.bundles, CFSTR("com.apple.WebKit.WebContent"));
     CFDictionarySetValue(web, CFSTR("enableTweaks"), kCFBooleanTrue);

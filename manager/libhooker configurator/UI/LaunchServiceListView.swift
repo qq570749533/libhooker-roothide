@@ -31,6 +31,12 @@ struct LaunchService: Hashable {
     static let empty = LaunchService(name: String(localizationKey: "Default Configuration"), path: "", bundle: "")
 }
 
+extension LaunchService {
+    /// WebKit XPC services (the injector matches com.apple.WebKit.WebContent by bundle id): not Apps,
+    /// so a record for them is never an "uninstalled App" leftover.
+    static func isSystemService(_ bundle: String) -> Bool { bundle.hasPrefix("com.apple.WebKit.") }
+}
+
 class LaunchServiceListView: BaseTableViewController {
     public var serviceFilter: LaunchServiceFilter?
     private var services: [LaunchService] = []
@@ -284,8 +290,10 @@ class LaunchServiceListView: BaseTableViewController {
             let action = UIContextualAction(style: allowed ? .destructive : .normal, title: title) { [weak self] _, _, done in
                 guard let self = self else { done(false); return }
                 let defaults = LHUserDefaults.standard
-                // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入）。
-                defaults.setProcessConfiguration(allowed ? nil : ["enableTweaks": true], bundle: service.bundle, path: service.path)
+                // 只写当前生效的 tweakconfigs；移出 = 删除记录（白名单下没有记录即不注入），
+                // 仍有启用的路径记录时改写一条屏蔽记录盖住它。
+                if allowed { defaults.removeFromAllowlist(bundle: service.bundle, path: service.path) }
+                else { defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path) }
                 let saved = defaults.synchronize()
                 Haptics.selection()
                 if !saved { self.showPreferenceError() }
@@ -504,8 +512,10 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
                 .subtracting([LaunchService.SpringBoard.bundle])
                 .subtracting(listed)
             // 1.6.0：扩展记录不是孤儿；还没查过宿主的新 id 也先不算（下次 fetch 再定），只有查过且找不到的才可删除。
+            // WebKit 的 XPC 服务（WebContent 等）不是 App，也不是孤儿：删掉它们的记录会悄悄改变注入。
             orphanBundles = extra.filter {
                 hiddenServices[$0] == nil && extensionServices[$0] == nil && resolvedExtras.contains($0)
+                    && !LaunchService.isSystemService($0)
             }
             let matches: (LaunchService) -> Bool = {
                 text.isEmpty || $0.listName.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)

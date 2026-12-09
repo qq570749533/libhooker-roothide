@@ -373,8 +373,10 @@ do {
                    "missing host falls back to default, not to a path record")
         configs = P.setting([P.inheritBundleKey: "com.example.other"], in: configs, bundle: host, path: "")
         configs = P.setting(["enableTweaks": false], in: configs, bundle: "com.example.other", path: "")
-        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?[P.inheritBundleKey] as? String == "com.example.other",
-                   "exactly one hop: the host's own redirect is not followed")
+        try expect(P.effectiveRecord(in: configs, bundle: widget, path: path)?["customConfig"] as? Bool == true,
+                   "exactly one hop: a host that itself follows counts as no host record (default)")
+        try expect(!P.processEnabled(in: configs, bundle: widget, path: path, allowlist: true),
+                   "chained follow is blocked in allowlist mode")
         for invalid: Any in [widget, "", true, 1] {
             configs = P.setting([P.inheritBundleKey: invalid, "enableTweaks": false], in: configs, bundle: widget, path: path)
             try expect(P.inheritedHost(of: P.ownRecord(in: configs, bundle: widget), bundle: widget) == nil,
@@ -527,6 +529,55 @@ do {
         let tree = try LHConfigMigration.readBackup(backups[2])
         store.update { _ in tree }
         try expect(store.synchronize() && (try readPlist(url))["generation"] as? Int == 2, "restore replaces the whole tree atomically")
+    }
+
+    try test("effect-matches-engine-tweak-list-validation") { _ in
+        typealias P = LHProcessConfiguration
+        let unrestricted = P.effect(of: nil)
+        try expect(P.effect(of: ["customConfig": true, "tweakConfigs": ["A.dylib": true, "bad": true]]) == unrestricted,
+                   "one invalid entry voids the whole list")
+        try expect(P.effect(of: ["customConfig": true, "tweakConfigs": ["A.dylib": 1]]) == unrestricted, "non-boolean value voids the list")
+        try expect(P.effect(of: ["customConfig": true, "tweakConfigs": "x"]) == unrestricted, "malformed list is no restriction")
+        try expect(P.effect(of: ["customConfig": true, "allowDeny": 1, "tweakConfigs": ["A.dylib": false]]) == unrestricted,
+                   "deny list selecting nothing loads everything")
+        try expect(P.effect(of: ["customConfig": true, "allowDeny": 0, "tweakConfigs": [String: Any]()]) != unrestricted,
+                   "empty allow list loads nothing")
+        try expect(P.hasIgnoredTweakList(["customConfig": true, "tweakConfigs": ["bad": true]]), "ignored list detected")
+        // A malformed inherited list must not let differsFromInherited drop a real restriction.
+        let configs: [String: Any] = ["default": ["customConfig": true, "allowDeny": 0, "tweakConfigs": ["A.dylib": true, "x": true]]]
+        try expect(P.differsFromInherited(["customConfig": true, "allowDeny": 0, "tweakConfigs": ["A.dylib": true]],
+                                          bundle: "com.example.app", path: "", configs: configs, allowlist: false),
+                   "a valid list differs from an ignored inherited one")
+    }
+
+    try test("remove-from-allowlist-covers-path-records") { directory in
+        let url = directory.appendingPathComponent("prefs.plist")
+        let exe = "/Applications/Example.app/Example"
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["com.example.app": ["enableTweaks": true]], "paths": [exe: ["enableTweaks": true]]]], to: url)
+        let store = LHUserDefaults(url: url)
+        store.removeFromAllowlist(bundle: "com.example.app", path: exe)
+        try expect(store.synchronize(), "saved")
+        var configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        try expect(!LHProcessConfiguration.processEnabled(in: configs, bundle: "com.example.app", path: exe, allowlist: true),
+                   "an enabled path record is covered by a blocking bundle record")
+        try expect((configs["paths"] as? [String: Any])?[exe] != nil, "path record itself is kept")
+        try writePlist(["configurationMode": 1, "tweakconfigs": ["default": ["enableTweaks": false],
+            "bundles": ["com.example.app": ["enableTweaks": true]]]], to: url)
+        let plain = LHUserDefaults(url: url)
+        plain.removeFromAllowlist(bundle: "com.example.app", path: exe)
+        try expect(plain.synchronize(), "saved")
+        configs = try readPlist(url)["tweakconfigs"] as! [String: Any]
+        try expect((configs["bundles"] as? [String: Any])?["com.example.app"] == nil, "without a path record the entry is removed")
+    }
+
+    try test("allowed-count-uses-engine-selection") { _ in
+        let configs: [String: Any] = ["default": ["enableTweaks": false], "bundles": [
+            "com.example.app": ["enableTweaks": true],
+            "com.example.app.widget": ["inheritBundle": "com.example.app"],
+            "com.example.other.widget": ["inheritBundle": "com.example.other"],
+            "com.example.off": ["enableTweaks": false]]]
+        try expect(LHConfigMigration.allowedCount(configs) == 2, "followers of unlisted hosts and disabled records are not counted")
     }
 
     print("\(passed) Foundation preference/path contract tests passed")

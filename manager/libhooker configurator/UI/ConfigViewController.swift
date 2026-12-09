@@ -313,7 +313,8 @@ class ConfigViewController: UITableViewController {
         alert.addAction(UIAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { [weak self] _ in
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
-            defaults.setProcessConfiguration(nil, bundle: service.bundle, path: service.path)
+            if self.allowlist { defaults.removeFromAllowlist(bundle: service.bundle, path: service.path) }
+            else { defaults.setProcessConfiguration(nil, bundle: service.bundle, path: service.path) }
             Haptics.warning()
             if !defaults.synchronize() { self.showPreferenceError() }
             self.applySnapshot()

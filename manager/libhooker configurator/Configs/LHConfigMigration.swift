@@ -73,16 +73,13 @@ enum LHConfigMigration {
     }
 
     /// Processes the allowlist lets through (own enabled records and followers), for counts and previews.
+    /// Counted with the engine's own selection, so a follower of an unlisted host is not counted.
     static func allowedCount(_ configs: [String: Any]) -> Int {
-        var count = 0
-        for key in ["bundles", "paths"] {
-            for (identifier, value) in configs[key] as? [String: Any] ?? [:] {
-                guard let record = value as? [String: Any] else { continue }
-                if key == "bundles", LHProcessConfiguration.inheritedHost(of: record, bundle: identifier) != nil { count += 1; continue }
-                if LHStrict.bool(record["enableTweaks"]) ?? true { count += 1 }
-            }
-        }
-        return count
+        let P = LHProcessConfiguration.self
+        let bundles = (configs["bundles"] as? [String: Any] ?? [:]).filter { $0.value is [String: Any] }.keys
+        let paths = (configs["paths"] as? [String: Any] ?? [:]).filter { $0.value is [String: Any] }.keys
+        return bundles.filter { P.processEnabled(in: configs, bundle: $0, path: "", allowlist: true) }.count
+            + paths.filter { P.processEnabled(in: configs, bundle: "", path: $0, allowlist: true) }.count
     }
 
     /// One root transformation that swaps the active and stashed sets and sets the mode.
@@ -135,7 +132,7 @@ enum LHConfigMigration {
         guard fileManager.fileExists(atPath: url.path) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone.current
+        formatter.timeZone = TimeZone(identifier: "UTC")   // sortable and pruned by name across time-zone changes
         formatter.dateFormat = "yyyyMMdd-HHmmss"
         let target = url.deletingLastPathComponent()
             .appendingPathComponent(url.lastPathComponent + backupInfix + formatter.string(from: now))
