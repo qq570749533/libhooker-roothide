@@ -24,7 +24,7 @@ This product includes software developed by CoolStar.
 This adaptation of `coolstar/libhooker-configurator` (upstream main at `167560fe`)
 provides process and per-tweak configuration for the RootHide libhooker engine.
 The optional package requires `roothide`, iOS 15 or newer, and
-`org.coolstar.libhooker (>= 1.6.9-23)`. Engine 22 does not implement this
+`org.coolstar.libhooker (>= 1.6.9-36)`. Engine 22 does not implement this
 configuration contract. The upstream [Makefile](Makefile) remains the rootful
 build; [build-roothide.mk](build-roothide.mk) is a separate addon entry point.
 

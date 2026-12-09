@@ -1,6 +1,6 @@
 Package: org.coolstar.libhooker
 Name: libhooker
-Version: 1.6.9-35
+Version: 1.6.9-36
 Architecture: iphoneos-arm64e
 Description: libhooker engine, tweak loader and safe mode for iOS 15+ roothide
 Maintainer: Doimty
