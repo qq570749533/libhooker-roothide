@@ -117,6 +117,9 @@ class LaunchServiceListView: BaseTableViewController {
         definesPresentationContext = true
         navigationItem.searchController = searchController
         navigationItem.hidesSearchBarWhenScrolling = false
+        // 1.6.0：右上角「全选」——对当前列表（含搜索结果）一键允许/取消（白名单），或一键开启/关闭插件（黑名单）。
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: String(localizationKey: "Select All"), style: .plain,
+                                                            target: self, action: #selector(showBulkActions))
         tableView.register(ProcessListCell.self, forCellReuseIdentifier: "ProcessListCell")
         listStatus = String(localizationKey: "Loading process list…")
         refreshControl = UIRefreshControl()
@@ -270,6 +273,79 @@ class LaunchServiceListView: BaseTableViewController {
         RoundedGroup.apply(to: cell, at: indexPath, in: tableView)
     }
 
+
+    /// 批量操作的对象：当前可见列表（随分段与搜索），不含未安装残留。
+    private var bulkTargets: [LaunchService] {
+        (sectionLists.first ?? []).filter { !isOrphan($0) }
+    }
+
+    @objc private func showBulkActions() {
+        let targets = bulkTargets
+        guard !targets.isEmpty else { return }
+        let summary = self.summary
+        let nonSpringBoard = targets.filter { $0.bundle != LaunchService.SpringBoard.bundle }
+        let alert: LHAlertController
+        if allowlist {
+            let toAllow = targets.filter { !summary.isAllowed($0) }
+            let toRemove = nonSpringBoard.filter { summary.isAllowed($0) }
+            alert = LHAlertController(title: String(localizationKey: "Select All"),
+                                      message: String(format: String(localizationKey: "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results."),
+                                                      targets.count, targets.count - toAllow.count, toAllow.count),
+                                      preferredStyle: .alert)
+            if !toAllow.isEmpty {
+                alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Allow All (%d)"), toAllow.count), style: .default) { [weak self] _ in
+                    self?.applyBulk(toAllow) { defaults, service in
+                        defaults.setProcessConfiguration(["enableTweaks": true], bundle: service.bundle, path: service.path)
+                    }
+                })
+            }
+            if !toRemove.isEmpty {
+                alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Remove All (%d)"), toRemove.count), style: .destructive) { [weak self] _ in
+                    self?.applyBulk(toRemove) { defaults, service in
+                        defaults.removeFromAllowlist(bundle: service.bundle, path: service.path)
+                    }
+                })
+            }
+        } else {
+            let isOff: (LaunchService) -> Bool = { !summary.follows($0) && LHStrict.bool(summary.record(for: $0)?["enableTweaks"]) == false }
+            let toEnable = targets.filter(isOff)
+            let toDisable = nonSpringBoard.filter { !isOff($0) && !summary.follows($0) }
+            alert = LHAlertController(title: String(localizationKey: "Select All"),
+                                      message: String(format: String(localizationKey: "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results."),
+                                                      targets.count, toEnable.count),
+                                      preferredStyle: .alert)
+            if !toEnable.isEmpty {
+                alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Enable All (%d)"), toEnable.count), style: .default) { [weak self] _ in
+                    self?.applyBulk(toEnable) { defaults, service in
+                        var record = summary.record(for: service) ?? [:]
+                        record["enableTweaks"] = true
+                        defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
+                    }
+                })
+            }
+            if !toDisable.isEmpty {
+                alert.addAction(LHAlertAction(title: String(format: String(localizationKey: "Disable All (%d)"), toDisable.count), style: .destructive) { [weak self] _ in
+                    self?.applyBulk(toDisable) { defaults, service in
+                        var record = summary.record(for: service) ?? [:]
+                        record["enableTweaks"] = false
+                        defaults.setProcessConfiguration(record, bundle: service.bundle, path: service.path)
+                    }
+                })
+            }
+        }
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        present(alert, animated: true)
+    }
+
+    /// 逐个排队，最后一次 synchronize()（一次原子写）。
+    private func applyBulk(_ services: [LaunchService], _ edit: (LHUserDefaults, LaunchService) -> Void) {
+        let defaults = LHUserDefaults.standard
+        for service in services { edit(defaults, service) }
+        Haptics.warning()
+        if !defaults.synchronize() { showPreferenceError() }
+        UIView.transition(with: tableView, duration: 0.2, options: [.transitionCrossDissolve, .allowUserInteraction],
+                          animations: { self.updateSearchResults(for: self.searchController) })
+    }
 
     private func isOrphan(_ service: LaunchService) -> Bool {
         serviceFilter == .apps && service.path.isEmpty && !service.isAppExtension && orphanBundles.contains(service.bundle)

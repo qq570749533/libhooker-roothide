@@ -206,3 +206,12 @@
 "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair.";
 "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed.";
 "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it." = "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it.";
+
+/* 1.6.0 bulk select */
+"Select All" = "Select All";
+"%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results." = "%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results.";
+"Allow All (%d)" = "Allow All (%d)";
+"Remove All (%d)" = "Remove All (%d)";
+"%d shown, %d with tweaks off. Changes apply to the list as shown, including search results." = "%d shown, %d with tweaks off. Changes apply to the list as shown, including search results.";
+"Enable All (%d)" = "Enable All (%d)";
+"Disable All (%d)" = "Disable All (%d)";

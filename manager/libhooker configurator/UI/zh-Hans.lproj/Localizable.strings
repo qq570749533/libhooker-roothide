@@ -190,3 +190,12 @@
 "The default rule was changed outside allowlist mode. Tap the mode button at the top left to repair." = "默认规则被外部修改，白名单可能失效。点左上角的模式按钮修复。";
 "The allowlist will be emptied (only the blocking default rule is kept). The saved denylist configuration is not changed." = "将清空白名单（只保留屏蔽的默认规则）。已保存的黑名单配置不受影响。";
 "The saved tweak list is malformed, so libhooker ignores it and loads every tweak. Saving here rewrites it." = "保存的插件列表格式有误，libhooker 会忽略它并加载所有插件。在此保存会重写列表。";
+
+/* 1.6.0 bulk select */
+"Select All" = "全选";
+"%d shown: %d allowed, %d not allowed. Changes apply to the list as shown, including search results." = "当前列表 %d 个：已允许 %d 个，未允许 %d 个。只作用于当前显示的列表（含搜索结果）。";
+"Allow All (%d)" = "全部允许（%d）";
+"Remove All (%d)" = "全部移出（%d）";
+"%d shown, %d with tweaks off. Changes apply to the list as shown, including search results." = "当前列表 %d 个，其中 %d 个已关闭插件。只作用于当前显示的列表（含搜索结果）。";
+"Enable All (%d)" = "全部开启插件（%d）";
+"Disable All (%d)" = "全部关闭插件（%d）";
