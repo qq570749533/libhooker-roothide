@@ -26,6 +26,10 @@ class LaunchServiceListView: BaseTableViewController {
     private var services: [LaunchService] = []
     private var visibleServices: [LaunchService] = []
     private var customizedServices: [LaunchService] = []
+    /// 1.5.9.4：已安装但在列表中隐藏的 App（SBAppTags hidden 等），有独立规则时也要出现在「已自定义」里。
+    private var hiddenServices: [String: LaunchService] = [:]
+    /// 1.5.9.4：配置里有记录、但设备上已没有这个 App 的 bundle id（首页计数包含它们）。
+    private var orphanBundles = Set<String>()
     /// 1.5.8：配置快照，在 updateSearchResults 开头取一次，cellForRow 复用。
     private var summary = ConfigSummary.Snapshot()
     // 1.5.6：用分段控件切换「已自定义 / 全部」，不再上下两段。
@@ -128,9 +132,10 @@ class LaunchServiceListView: BaseTableViewController {
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "ProcessListCell", for: indexPath) as! ProcessListCell
         let service = self.service(at: indexPath)
+        let orphan = isOrphan(service)
         cell.backgroundColor = ThemeManager.backgroundColour
         cell.textLabel?.text = service.name
-        cell.detailTextLabel?.text = service.bundle.isEmpty ? service.path : service.bundle
+        cell.detailTextLabel?.text = orphan ? nil : (service.bundle.isEmpty ? service.path : service.bundle)
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
         cell.textLabel?.font = LH.Font.rowTitle
@@ -138,9 +143,15 @@ class LaunchServiceListView: BaseTableViewController {
         cell.textLabel?.lhAdjustsFontForContentSize()
         cell.detailTextLabel?.lhAdjustsFontForContentSize()
         // 1.5.8：所有行统一系统 > 箭头；状态胶囊放在 contentView 右侧。
-        cell.accessoryType = .disclosureIndicator
-        cell.setChip(StatusChip.content(for: service, in: summary))
-        if serviceFilter == .apps {
+        cell.accessoryType = orphan ? .none : .disclosureIndicator
+        cell.selectionStyle = orphan ? .none : .gray
+        let chip: (text: String, color: UIColor)? = orphan
+            ? (String(localizationKey: "Not Installed"), UIColor.lhSecondaryLabel)
+            : StatusChip.content(for: service, in: summary)
+        cell.setChip(chip)
+        if orphan {
+            cell.imageView?.image = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand)
+        } else if serviceFilter == .apps {
             let placeholder = SettingsIcon.make(["app.fill", "square.fill"], tint: .brand)
             cell.imageView?.image = AppIconLoader.cached(service.bundle) ?? placeholder
             if AppIconLoader.cached(service.bundle) == nil, !AppIconLoader.isMissing(service.bundle) {
@@ -238,7 +249,36 @@ class LaunchServiceListView: BaseTableViewController {
     }
 
 
+    private func isOrphan(_ service: LaunchService) -> Bool {
+        serviceFilter == .apps && service.path.isEmpty && orphanBundles.contains(service.bundle)
+    }
+
+    override func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        !isOrphan(service(at: indexPath))
+    }
+
+    // 1.5.9.4：未安装 App 的残留记录可左滑删除。
+    override func tableView(_ tableView: UITableView,
+                            trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        let service = self.service(at: indexPath)
+        guard isOrphan(service) else { return nil }
+        let delete = UIContextualAction(style: .destructive, title: String(localizationKey: "Delete")) { [weak self] _, _, done in
+            guard let self = self else { done(false); return }
+            let defaults = LHUserDefaults.standard
+            defaults.setProcessConfiguration(nil, bundle: service.bundle, path: "")
+            let saved = defaults.synchronize()
+            Haptics.warning()
+            if !saved { self.showPreferenceError() }
+            done(saved)
+            self.updateSearchResults(for: self.searchController)
+        }
+        let configuration = UISwipeActionsConfiguration(actions: [delete])
+        configuration.performsFirstActionWithFullSwipe = true
+        return configuration
+    }
+
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard !isOrphan(service(at: indexPath)) else { return }
         // 1.5.8：不在 push 前取消选中，返回时随转场渐隐（viewWillAppear）。
         let controller: ConfigViewController
         if #available(iOS 13.0, *) { controller = ConfigViewController(style: .insetGrouped) }
@@ -247,7 +287,8 @@ class LaunchServiceListView: BaseTableViewController {
         navigationController?.pushViewController(controller, animated: true)
     }
 
-    private static func appService(_ app: LSApplicationProxy, problems: inout ScanProblems) -> LaunchService? {
+    private static func appService(_ app: LSApplicationProxy, problems: inout ScanProblems,
+                                   hidden: inout [String: LaunchService]) -> LaunchService? {
         let name = app.localizedName()
         let identifier = app.lhIdentifier()
         let bundleURL = app.bundleURL()
@@ -264,14 +305,21 @@ class LaunchServiceListView: BaseTableViewController {
                 problems.append(source + "\n" + String(localizationKey: "Property list is not a dictionary."))
                 return nil
             }
-            if let tags = plist["SBAppTags"] as? [String], tags.contains("hidden") { return nil }
-            if let visible = plist["SBIconVisibilityDefaultVisible"] as? Bool, !visible { return nil }
+            var isHidden = false
+            if let tags = plist["SBAppTags"] as? [String], tags.contains("hidden") { isHidden = true }
+            if let visible = plist["SBIconVisibilityDefaultVisible"] as? Bool, !visible { isHidden = true }
+            let executable = plist["CFBundleExecutable"] as? String ?? ""
+            let path = executable.isEmpty ? "" : LHPaths.logical(bundleURL.appendingPathComponent(executable).path)
+            if isHidden {
+                if let identifier = identifier {
+                    hidden[identifier] = LaunchService(name: name ?? identifier, path: path, bundle: identifier)
+                }
+                return nil
+            }
             guard let name = name, let identifier = identifier else {
                 problems.append(source + "\n" + String(localizationKey: "Application name or identifier is unavailable."))
                 return nil
             }
-            let executable = plist["CFBundleExecutable"] as? String ?? ""
-            let path = executable.isEmpty ? "" : LHPaths.logical(bundleURL.appendingPathComponent(executable).path)
             return LaunchService(name: name, path: path, bundle: identifier)
         } catch {
             problems.append(source + "\n" + error.localizedDescription)
@@ -335,10 +383,11 @@ class LaunchServiceListView: BaseTableViewController {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var services: [LaunchService]
             var status: String?
+            var hidden: [String: LaunchService] = [:]
             if filter == .apps {
                 var problems = ScanProblems()
                 services = LSApplicationWorkspace.default().allInstalledApplications().compactMap {
-                    LaunchServiceListView.appService($0, problems: &problems)
+                    LaunchServiceListView.appService($0, problems: &problems, hidden: &hidden)
                 }
                 if services.isEmpty { status = String(localizationKey: "No visible applications were found. The application list may be unavailable.") }
                 if let errors = problems.footer(title: String(localizationKey: "Some applications were skipped:")) {
@@ -373,6 +422,7 @@ class LaunchServiceListView: BaseTableViewController {
                     return
                 }
                 self.services = services
+                self.hiddenServices = hidden
                 self.listStatus = status
                 self.updateSearchResults(for: self.searchController)
                 self.refreshControl?.endRefreshing()
@@ -391,6 +441,21 @@ extension LaunchServiceListView: UISearchBarDelegate, UISearchResultsUpdating {
         summary = ConfigSummary.Snapshot()
         let summary = self.summary
         customizedServices = visibleServices.filter { summary.isCustomized($0) }
+        if serviceFilter == .apps, !services.isEmpty {
+            // 1.5.9.4：与首页计数一致——配置里的每条 App 记录都列出来（隐藏 App 照常可进；未安装的标「未安装」）。
+            let listed = Set(services.map { $0.bundle })
+            let extra = summary.customizedBundles
+                .subtracting([LaunchService.SpringBoard.bundle])
+                .subtracting(listed)
+            orphanBundles = extra.filter { hiddenServices[$0] == nil }
+            let matches: (LaunchService) -> Bool = {
+                text.isEmpty || $0.name.localizedCaseInsensitiveContains(text) || $0.bundle.localizedCaseInsensitiveContains(text)
+            }
+            let others = extra.map { hiddenServices[$0] ?? LaunchService(name: $0, path: "", bundle: $0) }
+                .filter(matches)
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            customizedServices += others
+        }
         updateSegmentHeader()
         updateEmptyState(searching: !text.isEmpty)
         tableView.reloadData()
