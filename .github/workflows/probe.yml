@@ -1,0 +1,11 @@
+name: Probe Actions
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/configurator-roothide
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo actions-ok
