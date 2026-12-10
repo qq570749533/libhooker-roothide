@@ -21,7 +21,7 @@ class RootTableViewController: BaseTableViewController {
     #if LHC_ROOTHIDE
     /// 1.6.0：注入端忽略配置文件（符号链接、非普通文件、超过 4 MiB、不是字典 plist）时，多一行「修复配置文件」。
     /// 存成属性，只在 reloadData 之前（reloadTableRows）按当前状态刷新，行数在两次 reload 之间不会变。
-    private var moreRows: [GlobalRow] = [.defaults, .restore, .backup, .reset]
+    private var moreRows: [GlobalRow] = [.defaults, .backup, .restore, .reset]
     private let moreSection = 3
     #else
     private let moreRows: [GlobalRow] = []
@@ -30,7 +30,7 @@ class RootTableViewController: BaseTableViewController {
     /// Refreshes the cached row lists, then reloads (the only way the table is reloaded here).
     private func reloadTableRows() {
         #if LHC_ROOTHIDE
-        let rows: [GlobalRow] = [.defaults, .restore, .backup, .reset]
+        let rows: [GlobalRow] = [.defaults, .backup, .restore, .reset]
         moreRows = LHUserDefaults.standard.problem != nil ? [.repairFile] + rows : rows
         #endif
         tableView.reloadData()
@@ -653,8 +653,7 @@ class RootTableViewController: BaseTableViewController {
                                               preferredStyle: .alert)
                 alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
                     #if LHC_ROOTHIDE
-                    // 在锁内先备份刚读到的最新文件（备份失败就不重置），再按其中的模式重置，另一种模式的配置不动。
-                    LHUserDefaults.standard.backUpBeforeSaving()
+                    // 直接按当前模式重置，另一种模式的配置不动；重置不再自动生成备份。
                     LHUserDefaults.standard.update(LHConfigMigration.resettingActive())
                     #else
                     LHUserDefaults.standard.set(nil, forKey: "tweakconfigs")
