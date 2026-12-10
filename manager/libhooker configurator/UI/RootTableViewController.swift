@@ -664,6 +664,8 @@ class RootTableViewController: BaseTableViewController {
                     #endif
                     if LHUserDefaults.standard.synchronize() {
                         // synchronize already publishes the saved snapshot; no second disk read.
+                        // 重置成功后一并清空全部插件备注（内存缓存与独立 plist）。
+                        ConfigViewController.clearPersistedNotes()
                         self.reloadTableRows()
                     } else {
                         self.showPreferenceError()
@@ -2430,10 +2432,17 @@ final class LHAlertController: UIViewController {
     }
 
     @objc private func buttonLongPressed(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, let button = gesture.view as? UIButton,
+        guard let button = gesture.view as? UIButton,
               actions.indices.contains(button.tag) else { return }
-        suppressedTap = true
-        actions[button.tag].longPressHandler?(actions[button.tag])
+        switch gesture.state {
+        case .began:
+            suppressedTap = true
+            actions[button.tag].longPressHandler?(actions[button.tag])
+        case .ended, .cancelled, .failed:
+            // 手势被取消时没有 touchUpInside 收尾，这里复位避免吞掉下一次单击。
+            suppressedTap = false
+        default: break
+        }
     }
 
     private func finish(with action: LHAlertAction) {

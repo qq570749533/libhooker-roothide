@@ -508,6 +508,12 @@ class ConfigViewController: UITableViewController {
         }
     }
 
+    /// 重置配置时一并清空全部插件备注：内存缓存与独立 plist 同时清除。
+    static func clearPersistedNotes() {
+        notesCache.removeAll()
+        try? FileManager.default.removeItem(at: notesURL)
+    }
+
     private func editNote(for tweak: TweakConfig) {
         guard isInteractive else { return }
         let key = Self.noteKey(for: tweak)
