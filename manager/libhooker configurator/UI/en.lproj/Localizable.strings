@@ -180,6 +180,9 @@
 "Repair" = "Repair";
 "Repair Allowlist" = "Repair Allowlist";
 "Replaces the whole libhooker configuration, both modes included." = "Replaces the whole libhooker configuration, both modes included.";
+"Long-press a backup to delete it." = "Long-press a backup to delete it.";
+"Delete Backup" = "Delete Backup";
+"Tap a tweak name to edit its note; long-press to open it in Sileo." = "Tap a tweak name to edit its note; long-press to open it in Sileo.";
 "Restore Backup" = "Restore Backup";
 "Backup Configuration" = "Backup Configuration";
 "A backup of the current configuration was saved." = "A backup of the current configuration was saved.";

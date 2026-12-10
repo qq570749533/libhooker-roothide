@@ -293,6 +293,11 @@ enum LHConfigMigration {
         }
     }
 
+    /// Delete a single backup file (manual cleanup from the restore list). Never touches the live preference file.
+    static func deleteBackup(_ backup: URL, fileManager: FileManager = .default) {
+        try? fileManager.removeItem(at: backup)
+    }
+
     /// The whole backed-up tree, validated as a dictionary; apply it with LHUserDefaults.update { _ in tree }.
     static func readBackup(_ url: URL) throws -> [String: Any] {
         let data = try Data(contentsOf: url)

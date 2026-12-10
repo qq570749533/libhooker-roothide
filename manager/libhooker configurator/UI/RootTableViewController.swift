@@ -922,7 +922,8 @@ extension RootTableViewController {
             return
         }
         let sheet = LHAlertController(title: String(localizationKey: "Restore Backup"),
-                                      message: String(localizationKey: "Replaces the whole libhooker configuration, both modes included."),
+                                      message: String(localizationKey: "Replaces the whole libhooker configuration, both modes included.")
+                                        + "\n\n" + String(localizationKey: "Long-press a backup to delete it."),
                                       preferredStyle: .actionSheet)
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
@@ -938,7 +939,7 @@ extension RootTableViewController {
             if let tree = try? LHConfigMigration.readBackup(backup) {
                 title += " · " + String(localizationKey: LHConfigMode.current(in: tree) == .allow ? "Allowlist Mode" : "Denylist Mode")
             }
-            sheet.addAction(LHAlertAction(title: title, style: .default) { [weak self] _ in
+            let action = LHAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self = self else { return }
                 let defaults = LHUserDefaults.standard
                 let tree: [String: Any]
@@ -954,10 +955,31 @@ extension RootTableViewController {
                 Haptics.warning()
                 self.updateModeItem()
                 self.reloadTableRows()
-            })
+            }
+            action.longPressHandler = { [weak self, weak sheet] _ in
+                guard let self = self else { return }
+                self.confirmDeleteBackup(backup, title: title, from: sheet)
+            }
+            sheet.addAction(action)
         }
         sheet.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(sheet, animated: true)
+    }
+
+    /// 长按备份条目：确认后删除这一份备份，再刷新备份列表。
+    private func confirmDeleteBackup(_ backup: URL, title: String, from sheet: LHAlertController?) {
+        let confirm = LHAlertController(title: String(localizationKey: "Delete Backup"),
+                                        message: title,
+                                        preferredStyle: .alert)
+        confirm.addAction(LHAlertAction(title: String(localizationKey: "Delete"), style: .destructive) { [weak self, weak sheet] _ in
+            guard let self = self else { return }
+            LHConfigMigration.deleteBackup(backup)
+            // 关闭整条弹窗（含本确认框），再重新拉取备份列表。
+            sheet?.presentingViewController?.dismiss(animated: false)
+            self.showBackups(from: nil)
+        })
+        confirm.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        sheet?.present(confirm, animated: true)
     }
 }
 
@@ -2153,6 +2175,8 @@ final class LHAlertAction {
     let title: String
     let style: Style
     fileprivate let handler: ((LHAlertAction) -> Void)?
+    /// 长按该按钮时触发（用于备份列表的长按删除）；与单击 handler 互斥。
+    var longPressHandler: ((LHAlertAction) -> Void)?
 
     init(title: String?, style: Style, handler: ((LHAlertAction) -> Void)? = nil) {
         self.title = title ?? ""
@@ -2173,6 +2197,8 @@ final class LHAlertController: UIViewController {
     private let dimView = UIView()
     private let card = UIView()
     private var dismissing = false
+    /// 长按触发后拦截紧随的 touchUpInside，避免长按松手误点单击。
+    private var suppressedTap = false
     /// 1.6.0：卡片里嵌一个表格页（标题与按钮之间），例如白名单设置；高度跟随表格内容，超出时表格内部滚动。
     var contentController: UITableViewController?
     private var contentHeight: NSLayoutConstraint?
@@ -2231,6 +2257,11 @@ final class LHAlertController: UIViewController {
         button.heightAnchor.constraint(greaterThanOrEqualToConstant: LH.Size.button).isActive = true
         button.addTarget(self, action: #selector(buttonTapped(_:)), for: .touchUpInside)
         button.tag = actions.firstIndex { $0 === action } ?? 0
+        if action.longPressHandler != nil {
+            let longPress = UILongPressGestureRecognizer(target: self, action: #selector(buttonLongPressed(_:)))
+            longPress.minimumPressDuration = 0.5
+            button.addGestureRecognizer(longPress)
+        }
         return button
     }
 
@@ -2393,8 +2424,16 @@ final class LHAlertController: UIViewController {
     }
 
     @objc private func buttonTapped(_ sender: UIButton) {
+        if suppressedTap { suppressedTap = false; return }
         guard actions.indices.contains(sender.tag) else { return }
         finish(with: actions[sender.tag])
+    }
+
+    @objc private func buttonLongPressed(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let button = gesture.view as? UIButton,
+              actions.indices.contains(button.tag) else { return }
+        suppressedTap = true
+        actions[button.tag].longPressHandler?(actions[button.tag])
     }
 
     private func finish(with action: LHAlertAction) {

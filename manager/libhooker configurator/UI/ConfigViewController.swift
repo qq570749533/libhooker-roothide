@@ -498,6 +498,9 @@ class ConfigViewController: UITableViewController {
 
     private func persistNotes() {
         do {
+            let dir = Self.notesURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o755])
             let data = try PropertyListSerialization.data(fromPropertyList: Self.notesCache, format: .binary, options: 0)
             try data.write(to: Self.notesURL, options: .atomic)
         } catch {
@@ -612,6 +615,7 @@ class ConfigViewController: UITableViewController {
             return text
         case 1:
             var help = String(localizationKey: "With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes.")
+            help += "\n\n" + String(localizationKey: "Tap a tweak name to edit its note; long-press to open it in Sileo.")
             if let error = tweakListError { help += "\n\n" + error }
             return help
         case 2:
