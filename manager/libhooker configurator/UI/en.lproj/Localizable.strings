@@ -240,3 +240,9 @@
 "The libhooker preferences lock file is not a regular file." = "The libhooker preferences lock file is not a regular file.";
 "Another app is saving the libhooker preferences. Your change was not saved; try again." = "Another app is saving the libhooker preferences. Your change was not saved; try again.";
 "The libhooker preferences must contain a dictionary." = "The libhooker preferences must contain a dictionary.";
+"Save" = "Save";
+"Note" = "Note";
+"Set a note for this tweak (leave blank to clear)." = "Set a note for this tweak (leave blank to clear).";
+"Unable to Open" = "Unable to Open";
+"This tweak is not registered in the package manager, so it cannot be opened in Sileo." = "This tweak is not registered in the package manager, so it cannot be opened in Sileo.";
+"Sileo is not installed, or the tweak cannot be opened." = "Sileo is not installed, or the tweak cannot be opened.";

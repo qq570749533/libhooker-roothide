@@ -519,14 +519,14 @@ class ConfigViewController: UITableViewController {
         let key = Self.noteKey(for: tweak)
         let current = Self.notesCache[key] ?? ""
         let alert = UIAlertController(title: tweak.displayName,
-                                      message: "设置该插件备注（留空清除）",
+                                      message: String(localizationKey: "Set a note for this tweak (leave blank to clear)."),
                                       preferredStyle: .alert)
         alert.addTextField { field in
             field.text = current
-            field.placeholder = "备注"
+            field.placeholder = String(localizationKey: "Note")
         }
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        alert.addAction(UIAlertAction(title: "保存", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self] _ in
             guard let self = self else { return }
             let newValue = alert.textFields?.first?.text ?? ""
             if newValue.isEmpty { Self.notesCache.removeValue(forKey: key) }
@@ -544,19 +544,21 @@ class ConfigViewController: UITableViewController {
 
     private func openInSileo(for tweak: TweakConfig) {
         guard let pid = Self.packageID(forDylibName: tweak.name) else {
-            showSimpleAlert(title: "无法打开", message: "未在包管理器中登记该插件，无法跳转到 Sileo。")
+            showSimpleAlert(title: String(localizationKey: "Unable to Open"),
+                            message: String(localizationKey: "This tweak is not registered in the package manager, so it cannot be opened in Sileo."))
             return
         }
         guard let url = URL(string: "sileo://package/\(pid)") else { return }
         UIApplication.shared.open(url, options: [:]) { [weak self] success in
             guard !success else { return }
-            self?.showSimpleAlert(title: "无法打开", message: "未安装 Sileo，或无法跳转该插件。")
+            self?.showSimpleAlert(title: String(localizationKey: "Unable to Open"),
+                                  message: String(localizationKey: "Sileo is not installed, or the tweak cannot be opened."))
         }
     }
 
     private func showSimpleAlert(title: String, message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default))
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Ok"), style: .default))
         present(alert, animated: true)
     }
 

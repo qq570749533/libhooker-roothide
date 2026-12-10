@@ -224,3 +224,9 @@
 "The libhooker preferences lock file is not a regular file." = "libhooker 配置的锁文件不是普通文件。";
 "Another app is saving the libhooker preferences. Your change was not saved; try again." = "另一个 App 正在保存 libhooker 配置，这次修改没有保存，请重试。";
 "The libhooker preferences must contain a dictionary." = "libhooker 配置文件的根节点必须为字典。";
+"Save" = "保存";
+"Note" = "备注";
+"Set a note for this tweak (leave blank to clear)." = "设置该插件备注（留空清除）";
+"Unable to Open" = "无法打开";
+"This tweak is not registered in the package manager, so it cannot be opened in Sileo." = "未在包管理器中登记该插件，无法跳转到 Sileo。";
+"Sileo is not installed, or the tweak cannot be opened." = "未安装 Sileo，或无法跳转该插件。";
