@@ -676,8 +676,19 @@ class ConfigViewController: UITableViewController {
     /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或下载。
     private static var failedIcons = Set<String>()
 
-    /// 包图标：只读本地 PreferenceBundle 内嵌图标与 control 本地 file 路径，
-    /// 不发起任何远程网络请求；远程 http/https 图标直接回占位。返回值恒为 nil。
+    /// 图标专用会话：等待连接恢复、允许蜂窝、忽略本地缓存，避免共享会话干扰。
+    private static let iconSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.waitsForConnectivity = true
+        cfg.allowsCellularAccess = true
+        cfg.timeoutIntervalForRequest = 20
+        cfg.timeoutIntervalForResource = 40
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: cfg)
+    }()
+
+    /// 包图标：本地 PreferenceBundle 内嵌图标优先，其次 control 本地 file 路径，
+    /// 最后异步下载远程 http/https 图标；返回进行中的下载任务（cell 复用时取消），无任务返回 nil。
     @discardableResult
     private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -707,13 +718,31 @@ class ConfigViewController: UITableViewController {
             apply(icon)
             return nil
         }
-        // 远程 http/https 图标：本包为纯本地离线模式，不发起任何网络请求，直接回占位。
-        guard URL(string: raw)?.scheme == "http" || URL(string: raw)?.scheme == "https" else {
+        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
             failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
         }
-        Self.logIcon(base, "remote-disabled", raw)
-        apply(nil)
-        return nil
+        let task = Self.iconSession.dataTask(with: url) { data, _, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    // 复用导致的取消不算永久失败。
+                    if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
+                    failedIcons.insert(raw)
+                    Self.logIcon(base, "remote-fail", "code=\((error as NSError).code) \(error.localizedDescription)")
+                    apply(nil); return
+                }
+                guard let data = data, let image = UIImage(data: data) else {
+                    failedIcons.insert(raw)
+                    Self.logIcon(base, "decode-fail", "bytes=\(data?.count ?? 0)")
+                    apply(nil); return
+                }
+                let thumb = Self.thumbnail(image, side: LH.Icon.row)
+                Self.iconCache.setObject(thumb, forKey: raw as NSString)
+                Self.logIcon(base, "remote-ok", "bytes=\(data.count)")
+                apply(thumb)
+            }
+        }
+        task.resume()
+        return task
     }
 
     /// PreferenceBundle 内常见图标文件名（按优先级）。
