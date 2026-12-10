@@ -59,6 +59,9 @@ class ConfigViewController: UITableViewController {
     private var section2OrderChanged = false
     private var currentRecord: [String: Any] = [:]
     private var filenames: [String] = []
+    /// 本次目录读取是否成功。仅在成功时才把偏好里已不在目录中的卸载条目从展示列表剔除；
+    /// 读取失败时保留旧条目，避免目录瞬时不可读导致整列消失。
+    private var directoryScanSucceeded = false
     private var tweakListError: String?
     private var preferencesReady = false
     private var loading = false
@@ -822,8 +825,10 @@ class ConfigViewController: UITableViewController {
                     switch result {
                     case .success(let names):
                         self.filenames = names.filter(LHProcessConfiguration.isTweakFilename)
+                        self.directoryScanSucceeded = true
                         self.tweakListError = nil
                     case .failure(let error):
+                        self.directoryScanSucceeded = false
                         self.tweakListError = String(localizationKey: "Could not read the installed tweak list:") + " " + error.localizedDescription
                     }
                 }
@@ -856,10 +861,15 @@ class ConfigViewController: UITableViewController {
         enableTweaks = LHProcessConfiguration.recordEnabled(shown, allowlist: allowlist)
         customConfig = LHStrict.bool(shown["customConfig"]) ?? false
         allowDeny = LHStrict.int(shown["allowDeny"]) == 0 ? 0 : 1
-        // Keep saved entries for temporarily uninstalled tweaks, including on scan failures.
         var tweaks = (shown["tweakConfigs"] as? [String: Any] ?? [:])
             .compactMapValues { LHStrict.bool($0) }
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
+        // 目录读取成功时，剔除偏好里记录过但已卸载（文件不在目录）的条目，避免卸载后列表计数不变。
+        // 仅在展示层过滤，偏好记录仍保留，重装后可恢复原开关；读取失败则保留旧条目以防整列消失。
+        if directoryScanSucceeded {
+            let installed = Set(filenames)
+            tweaks = tweaks.filter { installed.contains($0.key) }
+        }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         let previousOrder = tweaksList.map { $0.name }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value, title: Self.displayTitle(forDylibName: $0.key)) }
