@@ -952,7 +952,7 @@ class ConfigViewController: UITableViewController {
                 guard row < visibleTweaks.count, let switchCell = cell as? ConfigSwitch else { continue }
                 let state = visibleTweaks[row].state
                 switchCell.control.lhSetOn(state, animated: true)
-                switchCell.imageView?.image = Self.tweakIcon(selected: state)
+                // 图标保留 cellForRow 加载的真实图标（占位拼图仅在无包图标时使用），此处不重设。
             default: break
             }
         }
