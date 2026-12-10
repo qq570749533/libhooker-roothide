@@ -1,0 +1,77 @@
+---
+format_version: '26'
+default_step_lib_source: https://github.com/bitrise-io/bitrise-steplib.git
+project_type: ios
+
+app:
+  envs:
+    - THEOS: /Users/builder/theos
+      opts:
+        is_expand: false
+    - THEOS_PACKAGE_SCHEME: roothide
+      opts:
+        is_expand: false
+    - FINALPACKAGE: '1'
+      opts:
+        is_expand: false
+    - THEOS_COMMIT: 88506b2c22e9e07dd4ed055f23c9e398a117a2c7
+      opts:
+        is_expand: false
+
+trigger_map:
+  - push_branch: feature/configurator-roothide
+    workflow: roothide-package
+  - pull_request_source_branch: "*"
+    workflow: roothide-package
+
+workflows:
+  roothide-package:
+    title: Build libhooker configurator (roothide)
+    summary: Compile the RootHide configurator and collect the resulting .deb.
+    triggers:
+      push:
+        - branch: feature/configurator-roothide
+    steps:
+      - git-clone@8: {}
+
+      - script:
+          title: Install packaging tools (dpkg, ldid, make)
+          inputs:
+            - content: |
+                set -euo pipefail
+                export HOMEBREW_NO_AUTO_UPDATE=1
+                for formula in dpkg ldid make; do
+                  brew list --versions "$formula" >/dev/null 2>&1 || brew install "$formula"
+                done
+                command -v dpkg-deb
+                command -v ldid
+
+      - script:
+          title: Install pinned RootHide Theos
+          inputs:
+            - content: |
+                set -euo pipefail
+                rm -rf "$THEOS"
+                git clone --no-checkout https://github.com/roothide/theos.git "$THEOS"
+                git -C "$THEOS" fetch --depth 1 origin "$THEOS_COMMIT"
+                git -C "$THEOS" checkout --detach "$THEOS_COMMIT"
+                git -C "$THEOS" submodule update --init --recursive
+                test -f "$THEOS/vendor/lib/iphone/roothide/libroothide.tbd"
+                test -f "$THEOS/makefiles/common.mk"
+
+      - script:
+          title: Build configurator package
+          inputs:
+            - content: |
+                set -euo pipefail
+                export PATH="$THEOS/bin:$PATH"
+                export THEOS_PACKAGE_SCHEME=roothide
+                export FINALPACKAGE=1
+                make -C manager -f build-roothide.mk package
+                mkdir -p "$BITRISE_DEPLOY_DIR"
+                cp manager/packages/*.deb "$BITRISE_DEPLOY_DIR/"
+                ls -l manager/packages/
+
+      - deploy-to-bitrise-io@2:
+          inputs:
+            - is_enable_public_page: 'false'
