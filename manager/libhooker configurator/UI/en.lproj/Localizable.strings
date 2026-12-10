@@ -181,6 +181,8 @@
 "Repair Allowlist" = "Repair Allowlist";
 "Replaces the whole libhooker configuration, both modes included." = "Replaces the whole libhooker configuration, both modes included.";
 "Restore Backup" = "Restore Backup";
+"Backup Configuration" = "Backup Configuration";
+"A backup of the current configuration was saved." = "A backup of the current configuration was saved.";
 "Restore Denylist Configuration" = "Restore Denylist Configuration";
 "Restore the Last %d Allowed" = "Restore the Last %d Allowed";
 "Running processes keep their current tweaks. Respring or reboot userspace to apply everywhere; App extensions and daemons apply the next time they start." = "Running processes keep their current tweaks. Respring or reboot userspace to apply everywhere; App extensions and daemons apply the next time they start.";

@@ -9,7 +9,7 @@
 import UIKit
 
 class RootTableViewController: BaseTableViewController {
-    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, restore, reset, repairFile }
+    private enum GlobalRow { case tweaks, oldABI, web, compatibility, defaults, restore, backup, reset, repairFile }
     private var globalRows: [GlobalRow] {
         #if LHC_ROOTHIDE
         return [.tweaks]   // 1.5.6：插件与网页插件合成一行两个开关卡片
@@ -21,7 +21,7 @@ class RootTableViewController: BaseTableViewController {
     #if LHC_ROOTHIDE
     /// 1.6.0：注入端忽略配置文件（符号链接、非普通文件、超过 4 MiB、不是字典 plist）时，多一行「修复配置文件」。
     /// 存成属性，只在 reloadData 之前（reloadTableRows）按当前状态刷新，行数在两次 reload 之间不会变。
-    private var moreRows: [GlobalRow] = [.defaults, .restore, .reset]
+    private var moreRows: [GlobalRow] = [.defaults, .restore, .backup, .reset]
     private let moreSection = 3
     #else
     private let moreRows: [GlobalRow] = []
@@ -30,7 +30,7 @@ class RootTableViewController: BaseTableViewController {
     /// Refreshes the cached row lists, then reloads (the only way the table is reloaded here).
     private func reloadTableRows() {
         #if LHC_ROOTHIDE
-        let rows: [GlobalRow] = [.defaults, .restore, .reset]
+        let rows: [GlobalRow] = [.defaults, .restore, .backup, .reset]
         moreRows = LHUserDefaults.standard.problem != nil ? [.repairFile] + rows : rows
         #endif
         tableView.reloadData()
@@ -175,6 +175,8 @@ class RootTableViewController: BaseTableViewController {
                 return
             }
             self.refreshControl?.endRefreshing()
+            // 1.6.1：兜底清理历史超量备份（累积超过上限的旧备份一并删到最新 3 份）。
+            LHConfigMigration.pruneBackups(of: LHPaths.preferencesURL(), protecting: nil)
             self.reloadTableRows()
         }
         DeviceInfo.shared.refreshPackagesList(completion: finished)
@@ -410,16 +412,27 @@ class RootTableViewController: BaseTableViewController {
                 cell.imageView?.image = SettingsIcon.make(["exclamationmark.triangle.fill", "exclamationmark.circle.fill"], tint: .danger)
                 return cell
             }
-            cell.textLabel?.text = String(localizationKey: row == .reset ? "Reset Configuration"
-                                                          : (row == .restore ? "Restore Backup" : "Default Configuration"))
+            let titleKey: String
+            switch row {
+            case .reset: titleKey = "Reset Configuration"
+            case .restore: titleKey = "Restore Backup"
+            case .backup: titleKey = "Backup Configuration"
+            default: titleKey = "Default Configuration"
+            }
+            cell.textLabel?.text = String(localizationKey: titleKey)
             cell.textLabel?.textColor = row == .reset ? .systemRed : ThemeManager.labelColour
             cell.textLabel?.font = LHFont.body()
             cell.textLabel?.lhAdjustsFontForContentSize()
             cell.accessoryView = nil
             cell.accessoryType = row == .defaults ? .disclosureIndicator : .none
-            cell.imageView?.image = row == .reset ? SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
-                : (row == .restore ? SettingsIcon.make(["clock.arrow.circlepath", "arrow.uturn.backward"], tint: .brand)
-                                   : SettingsIcon.make(["slider.horizontal.3"], tint: .brand))
+            let icon: UIImage?
+            switch row {
+            case .reset: icon = SettingsIcon.make(["arrow.counterclockwise"], tint: .danger)
+            case .restore: icon = SettingsIcon.make(["clock.arrow.circlepath", "arrow.uturn.backward"], tint: .brand)
+            case .backup: icon = SettingsIcon.make(["doc.badge.plus", "tray.and.arrow.down", "archivebox"], tint: .brand)
+            default: icon = SettingsIcon.make(["slider.horizontal.3"], tint: .brand)
+            }
+            cell.imageView?.image = icon
             return cell
         }
         #endif
@@ -606,6 +619,22 @@ class RootTableViewController: BaseTableViewController {
             case .restore:
                 #if LHC_ROOTHIDE
                 showBackups(from: tableView.cellForRow(at: indexPath))
+                #endif
+                break
+            case .backup:
+                #if LHC_ROOTHIDE
+                do {
+                    // 直接把当前配置文件复制成一份备份，并把历史超量备份清到上限（最新 3 份）。
+                    _ = try LHConfigMigration.backup(LHPaths.preferencesURL(), prune: true)
+                    Haptics.selection()
+                    let alert = LHAlertController(title: String(localizationKey: "Backup Configuration"),
+                                                  message: String(localizationKey: "A backup of the current configuration was saved."),
+                                                  preferredStyle: .alert)
+                    alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
+                    present(alert, animated: true)
+                } catch {
+                    self.showPreferenceError()
+                }
                 #endif
                 break
             case .repairFile:

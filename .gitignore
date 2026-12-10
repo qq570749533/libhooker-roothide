@@ -4,3 +4,11 @@ packages/
 .DS_Store
 update.sh
 update.json
+
+# 本地打包/解包产物与轮询脚本
+.artifact/
+.vc/
+.ve/
+*.deb
+poll_run.py
+fetch_artifact.py

@@ -50,6 +50,11 @@ class ConfigViewController: UITableViewController {
     }
     public var launchService: LaunchService?
     private var tweaksList: [TweakConfig] = []
+    /// 1.6.1：搜索过滤后的可见插件行，section 2 数据源。
+    private var visibleTweaks: [TweakConfig] = []
+    private let searchController = UISearchController()
+    /// 1.6.1：上一次快照到本次，插件行的顺序/集合是否变化（开启置顶重排后，就地按行刷新会错位，需整区重建）。
+    private var section2OrderChanged = false
     private var currentRecord: [String: Any] = [:]
     private var filenames: [String] = []
     private var tweakListError: String?
@@ -115,6 +120,18 @@ class ConfigViewController: UITableViewController {
             tableView.tableHeaderView = headerView
             updateHeader()
         }
+        // 1.6.1：插件列表顶部搜索框（与应用程序子菜单同款）。
+        searchController.loadViewIfNeeded()
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.enablesReturnKeyAutomatically = false
+        searchController.searchBar.returnKeyType = .done
+        searchController.searchBar.placeholder = String(localizationKey: "Search")
+        searchController.searchBar.delegate = self
+        definesPresentationContext = true
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+
         tableView.register(SettingsSwitchTableViewCell.self, forCellReuseIdentifier: "SwitchCell")
         tableView.register(SegmentedCell.self, forCellReuseIdentifier: "SegmentedCell")
         tableView.register(ConfigSwitch.self, forCellReuseIdentifier: "TweakCell")
@@ -152,7 +169,7 @@ class ConfigViewController: UITableViewController {
         switch section {
         case 0: return hasSecondRow ? 2 : 1
         case 1: return customConfig ? 2 : 1
-        case 2: return tweaksList.count
+        case 2: return visibleTweaks.count
         default: return 0
         }
     }
@@ -400,7 +417,7 @@ class ConfigViewController: UITableViewController {
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "TweakCell", for: indexPath) as! ConfigSwitch
-        let tweak = tweaksList[indexPath.row]
+        let tweak = visibleTweaks[indexPath.row]
         cell.textLabel?.text = tweak.displayName
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
         cell.textLabel?.textColor = ThemeManager.labelColour
@@ -512,7 +529,7 @@ class ConfigViewController: UITableViewController {
     }
 
     private func refreshNoteRow(for tweak: TweakConfig) {
-        guard let index = tweaksList.firstIndex(where: { $0.name == tweak.name }), isViewLoaded else { return }
+        guard isViewLoaded, let index = visibleTweaks.firstIndex(where: { $0.name == tweak.name }) else { return }
         tableView.reloadRows(at: [IndexPath(row: index, section: 2)], with: .automatic)
     }
 
@@ -532,6 +549,17 @@ class ConfigViewController: UITableViewController {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "好", style: .default))
         present(alert, animated: true)
+    }
+
+    /// 1.6.1：按搜索词过滤插件列表（显示名或文件名包含即命中）。
+    private func applySearchFilter() {
+        let text = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { visibleTweaks = tweaksList }
+        else {
+            visibleTweaks = tweaksList.filter {
+                $0.displayName.localizedCaseInsensitiveContains(text) || $0.name.localizedCaseInsensitiveContains(text)
+            }
+        }
     }
 
     /// 1.5.8：插件行图标——选中品牌紫，未选中灰（以前颜色参数被忽略，全是紫色）。
@@ -693,6 +721,7 @@ class ConfigViewController: UITableViewController {
             .compactMapValues { LHStrict.bool($0) }
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
+        let previousOrder = tweaksList.map { $0.name }
         tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
             .sorted {
                 // 启用（开启）置顶、禁用在后；同一组内按显示名字母序，name 兜底。
@@ -700,6 +729,8 @@ class ConfigViewController: UITableViewController {
                 let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
                 return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
             }
+        section2OrderChanged = previousOrder != tweaksList.map { $0.name }
+        applySearchFilter()
         if isViewLoaded { updateHeader() }
     }
 
@@ -752,11 +783,15 @@ class ConfigViewController: UITableViewController {
         guard isViewLoaded else { return }
         let new = layout
         guard let old = rendered else { reloadTable(); return }
+        // 1.6.1：插件行因「开启置顶」发生重排时，整区重建；否则按旧行位置就地刷新会把新排序数组错配到旧 cell，出现图标灰、开关绿。
+        if section2OrderChanged, tableView.numberOfSections > 2 {
+            tableView.reloadSections(IndexSet(integer: 2), with: .automatic)
+        }
         let oldCount = sectionCount(old), newCount = sectionCount(new)
         guard tableView.numberOfSections == oldCount,
               tableView.numberOfRows(inSection: 0) == (old.row1 ? 2 : 1),
               oldCount < 2 || tableView.numberOfRows(inSection: 1) == (old.custom ? 2 : 1),
-              oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == tweaksList.count else {
+              oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == visibleTweaks.count else {
             reloadTable()
             return
         }
@@ -794,9 +829,10 @@ class ConfigViewController: UITableViewController {
                 if let segment = (cell as? SegmentedCell)?.segment, segment.selectedSegmentIndex != allowDeny {
                     segment.selectedSegmentIndex = allowDeny
                 }
-            case (2, let row) where row < tweaksList.count:
-                guard let switchCell = cell as? ConfigSwitch else { continue }
-                let state = tweaksList[row].state
+            case (2, let row):
+                guard !section2OrderChanged else { continue }
+                guard row < visibleTweaks.count, let switchCell = cell as? ConfigSwitch else { continue }
+                let state = visibleTweaks[row].state
                 switchCell.control.lhSetOn(state, animated: true)
                 switchCell.imageView?.image = Self.tweakIcon(selected: state)
             default: break
@@ -812,6 +848,13 @@ class ConfigViewController: UITableViewController {
             tableView.beginUpdates()
             tableView.endUpdates()
         }
+    }
+}
+
+extension ConfigViewController: UISearchResultsUpdating, UISearchBarDelegate {
+    func updateSearchResults(for searchController: UISearchController) {
+        applySearchFilter()
+        tableView.reloadData()
     }
 }
 

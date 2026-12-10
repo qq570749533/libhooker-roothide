@@ -164,6 +164,8 @@
 "Repair Allowlist" = "修复白名单";
 "Replaces the whole libhooker configuration, both modes included." = "将替换整个 libhooker 配置（包括两种模式）。";
 "Restore Backup" = "恢复备份";
+"Backup Configuration" = "备份配置";
+"A backup of the current configuration was saved." = "当前配置已保存为一份备份。";
 "Restore Denylist Configuration" = "恢复原来的黑名单配置";
 "Restore the Last %d Allowed" = "恢复上次的 %d 个允许项";
 "Running processes keep their current tweaks. Respring or reboot userspace to apply everywhere; App extensions and daemons apply the next time they start." = "已在运行的进程保持原状态。建议注销或用户空间重启；App 扩展和守护进程下次启动时生效。";
