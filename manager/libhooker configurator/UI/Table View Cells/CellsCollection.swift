@@ -166,6 +166,8 @@ class ConfigSwitch: LHSwitchCell {
     var onLongPressOpen: (() -> Void)?
     /// 当前行对应的 dylib 全名：异步图标回填时据此防止复用错位。
     var rowIdentifier: String?
+    /// 当前进行中的图标下载任务：复用/重配时取消，避免无效下载。
+    var iconTask: URLSessionDataTask?
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -193,6 +195,8 @@ class ConfigSwitch: LHSwitchCell {
         onTapNote = nil
         onLongPressOpen = nil
         rowIdentifier = nil
+        iconTask?.cancel()
+        iconTask = nil
         detailTextLabel?.text = nil
     }
 

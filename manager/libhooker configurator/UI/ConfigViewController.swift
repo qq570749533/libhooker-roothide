@@ -423,7 +423,8 @@ class ConfigViewController: UITableViewController {
         cell.rowIdentifier = tweak.name
         cell.textLabel?.text = tweak.title
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
-        Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
+        cell.iconTask?.cancel()
+        cell.iconTask = Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
             guard let cell = cell, cell.rowIdentifier == tweak.name else { return }
             cell.imageView?.image = icon ?? Self.tweakIcon(selected: tweak.state)
         }
@@ -629,35 +630,53 @@ class ConfigViewController: UITableViewController {
         SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"], tint: selected ? .brand : .muted)
     }
 
-    /// 远程图标内存缓存（按图标 URL 复用，避免重复下载）。
-    private static var remoteIconCache: [String: UIImage] = [:]
+    /// 图标缩略图缓存（本地路径与远程 URL 共用）：NSCache 在内存紧张时自动驱逐，避免只增不减。
+    private static let iconCache: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 120
+        return cache
+    }()
+    /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或重复下载。
+    private static var failedIcons = Set<String>()
 
-    /// 包图标：本地 file 路径同步读取；远程 URL 先查缓存再异步下载；都没有回 nil（调用方回退占位拼图）。
-    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) {
+    /// 包图标：本地 file 路径同步读取；远程 URL 先查缓存再异步下载。返回进行中的下载任务（可在 cell 复用时取消），无任务返回 nil。
+    @discardableResult
+    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         guard let pid = loadPackageMap()[base],
               let pkg = loadPackageById()[pid],
               let raw = pkg.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else { apply(nil); return }
+              !raw.isEmpty else { apply(nil); return nil }
+        if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
+        guard !failedIcons.contains(raw) else { apply(nil); return nil }
 
         if raw.hasPrefix("file://") || raw.hasPrefix("/") {
-            apply(loadLocalIcon(raw))
-            return
+            let icon = loadLocalIcon(raw)
+            if icon == nil { failedIcons.insert(raw) }
+            apply(icon)
+            return nil
         }
-        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else { apply(nil); return }
-        if let cached = remoteIconCache[raw] { apply(cached); return }
-        URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data = data, let image = UIImage(data: data) else {
-                DispatchQueue.main.async { apply(nil) }; return
+        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
+            failedIcons.insert(raw); apply(nil); return nil
+        }
+        let task = URLSession.shared.dataTask(with: url) { data, _, error in
+            DispatchQueue.main.async {
+                if error == nil, let data = data, let image = UIImage(data: data) {
+                    let thumb = Self.thumbnail(image, side: LH.Icon.row)
+                    Self.iconCache.setObject(thumb, forKey: raw as NSString)
+                    apply(thumb)
+                } else {
+                    Self.failedIcons.insert(raw)
+                    apply(nil)
+                }
             }
-            let thumb = Self.thumbnail(image, side: LH.Icon.row)
-            remoteIconCache[raw] = thumb
-            DispatchQueue.main.async { apply(thumb) }
-        }.resume()
+        }
+        task.resume()
+        return task
     }
 
-    /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载。
+    /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载，缩略图进缓存。
     private static func loadLocalIcon(_ raw: String) -> UIImage? {
         var path = raw
         if path.hasPrefix("file://") { path = String(path.dropFirst(7)) }
@@ -669,7 +688,9 @@ class ConfigViewController: UITableViewController {
             mapped = LHPaths.jailbreak(path)
         }
         guard let image = UIImage(contentsOfFile: mapped) else { return nil }
-        return thumbnail(image, side: LH.Icon.row)
+        let thumb = thumbnail(image, side: LH.Icon.row)
+        iconCache.setObject(thumb, forKey: raw as NSString)
+        return thumb
     }
 
     /// 等比铺满正方形图标框，套超椭圆圆角，避免远程/本地图尺寸不一。
@@ -901,15 +922,15 @@ class ConfigViewController: UITableViewController {
         guard isViewLoaded else { return }
         let new = layout
         guard let old = rendered else { reloadTable(); return }
-        // 1.6.1：插件行因「开启置顶」发生重排时，整区重建；否则按旧行位置就地刷新会把新排序数组错配到旧 cell，出现图标灰、开关绿。
-        if section2OrderChanged, tableView.numberOfSections > 2 {
-            tableView.reloadSections(IndexSet(integer: 2), with: .automatic)
-        }
         let oldCount = sectionCount(old), newCount = sectionCount(new)
-        guard tableView.numberOfSections == oldCount,
+        // 顺序/集合变化，或分区/行数与当前表格对不上时整表重建。
+        // 不能用 reloadSections 在动画上下文里做分区刷新：UIKit 会校验刷新前后分区行数一致，
+        // 首次进页或异步刷新时序下表格缓存行数与 visibleTweaks.count 不一致即抛 Invalid Number Of Rows 闪退。
+        let row2OK = oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == visibleTweaks.count
+        guard !section2OrderChanged, tableView.numberOfSections == oldCount,
               tableView.numberOfRows(inSection: 0) == (old.row1 ? 2 : 1),
               oldCount < 2 || tableView.numberOfRows(inSection: 1) == (old.custom ? 2 : 1),
-              oldCount < 3 || newCount < 3 || tableView.numberOfRows(inSection: 2) == visibleTweaks.count else {
+              row2OK else {
             reloadTable()
             return
         }
