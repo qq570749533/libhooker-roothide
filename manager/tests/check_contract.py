@@ -89,9 +89,11 @@ source_paths = [
     "libhooker configurator-Bridging-Header.h",
 ]
 selected = "\n".join(roothide_source(read(APP / path)) for path in source_paths)
-for forbidden in ["URLSession", "giveMeRoot", "_os_alloc_once_table", "xpc_pipe_routine",
-                  "launchdList()", "memPrefs", "userspaceReboot()", "ldRestart()", "OldABIEnabledSwitch()"]:
-    assert forbidden not in selected, f"Legacy feature present in RootHide build: {forbidden}"
+# 图标允许按需联网下载（仅 GET 图片，结果进内存缓存）；其余遗留/提权/重启类能力仍禁用。
+forbidden = ["giveMeRoot", "_os_alloc_once_table", "xpc_pipe_routine",
+             "launchdList()", "memPrefs", "userspaceReboot()", "ldRestart()", "OldABIEnabledSwitch()"]
+for word in forbidden:
+    assert word not in selected, f"Legacy feature present in RootHide build: {word}"
 assert 'cell.defaultKey = "tweaksEnabled"' in selected
 assert '"/System/Library/LaunchDaemons"' in selected
 assert 'LHPaths.jailbreak("/Library/LaunchDaemons")' in selected
