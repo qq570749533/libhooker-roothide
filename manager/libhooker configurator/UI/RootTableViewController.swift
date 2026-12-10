@@ -968,16 +968,21 @@ extension RootTableViewController {
         present(sheet, animated: true)
     }
 
-    /// 长按备份条目：确认后删除这一份备份，再刷新备份列表。
+    /// 长按备份条目：确认后删除这一份备份，再刷新备份列表；删除失败保留列表并给出提示。
     private func confirmDeleteBackup(_ backup: URL, title: String, from sheet: LHAlertController?) {
         let confirm = LHAlertController(title: String(localizationKey: "Delete Backup"),
                                         message: title,
                                         preferredStyle: .alert)
-        confirm.addAction(LHAlertAction(title: String(localizationKey: "Delete"), style: .destructive) { [weak self, weak sheet] _ in
+        confirm.addAction(LHAlertAction(title: String(localizationKey: "Delete"), style: .destructive) { [weak self, weak sheet, weak confirm] _ in
             guard let self = self else { return }
-            LHConfigMigration.deleteBackup(backup)
-            // 关闭整条弹窗（含本确认框），再重新拉取备份列表。
-            sheet?.presentingViewController?.dismiss(animated: false)
+            guard LHConfigMigration.deleteBackup(backup) else {
+                confirm?.dismiss(animated: false)
+                self.showPreferenceError()
+                return
+            }
+            // 先撤确认框，再撤整条备份列表弹窗，然后重新拉取备份列表。
+            confirm?.dismiss(animated: false)
+            sheet?.dismiss(animated: false)
             self.showBackups(from: nil)
         })
         confirm.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
