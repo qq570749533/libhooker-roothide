@@ -7,7 +7,6 @@
 //
 
 import UIKit
-import SystemConfiguration
 
 struct TweakConfig {
     let name: String // Exact filename, including .dylib, is the engine key.
@@ -481,20 +480,6 @@ class ConfigViewController: UITableViewController {
             } catch { /* 诊断落盘失败不影响功能 */ }
         }
     }
-    /// 探测默认网络接口可达性标记，用于区分“系统级离线”与“仅目标域名不通”。
-    private static func reachabilityFlag() -> String {
-        var addr = sockaddr_in()
-        addr.sin_len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        addr.sin_family = sa_family_t(AF_INET)
-        var flags: SCNetworkReachabilityFlags = []
-        let ref = withUnsafePointer(to: &addr) { p in
-            p.withMemoryRebound(to: sockaddr.self, capacity: 1) { SCNetworkReachabilityCreateWithAddress(nil, $0) }
-        }
-        guard let ref = ref, SCNetworkReachabilityGetFlags(ref, &flags) else { return "noref" }
-        if flags.contains(.reachable) { return "reachable" }
-        return "offline"
-    }
-
     private static var notesCache: [String: String] = {
         (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
     }()
@@ -691,21 +676,10 @@ class ConfigViewController: UITableViewController {
     /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或下载。
     private static var failedIcons = Set<String>()
 
-    /// 图标专用会话：等待连接恢复、允许蜂窝、忽略本地缓存，避免共享会话的连接/缓存干扰。
-    private static let iconSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.waitsForConnectivity = true
-        cfg.allowsCellularAccess = true
-        cfg.timeoutIntervalForRequest = 20
-        cfg.timeoutIntervalForResource = 40
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
-    }()
-
-    /// 包图标：优先本地 PreferenceBundle 内嵌图标（离线），其次 control 本地 file 路径，
-    /// 最后才异步下载远程 http/https。返回进行中的下载任务（cell 复用时取消），无任务返回 nil。
+    /// 包图标：只读本地 PreferenceBundle 内嵌图标与 control 本地 file 路径，
+    /// 不发起任何远程网络请求；远程 http/https 图标直接回占位。返回值恒为 nil。
     @discardableResult
-    private static func packageIcon(forDylibName name: String, attempt: Int = 0, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
+    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         let pid = loadPackageMap()[base]
@@ -733,39 +707,13 @@ class ConfigViewController: UITableViewController {
             apply(icon)
             return nil
         }
-        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
+        // 远程 http/https 图标：本包为纯本地离线模式，不发起任何网络请求，直接回占位。
+        guard URL(string: raw)?.scheme == "http" || URL(string: raw)?.scheme == "https" else {
             failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
         }
-        let task = Self.iconSession.dataTask(with: url) { data, _, error in
-            DispatchQueue.main.async {
-                if let error = error as NSError? {
-                    // 复用导致的取消不算永久失败，不写入失败集合。
-                    if error.code == NSURLErrorCancelled { apply(nil); return }
-                    // 瞬时断连/超时：延迟重试一次，仍失败才记入永久失败集合。
-                    if attempt == 0 {
-                        Self.logIcon(base, "remote-retry", "code=\(error.code)")
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
-                            _ = Self.packageIcon(forDylibName: name, attempt: 1, apply: apply)
-                        }
-                        return
-                    }
-                    Self.failedIcons.insert(raw)
-                    Self.logIcon(base, "remote-fail", "code=\(error.code) net=\(Self.reachabilityFlag()) \(error.localizedDescription)")
-                    apply(nil); return
-                }
-                guard let data = data, let image = UIImage(data: data) else {
-                    Self.failedIcons.insert(raw)
-                    Self.logIcon(base, "decode-fail", "bytes=\(data?.count ?? 0) \(raw)")
-                    apply(nil); return
-                }
-                let thumb = Self.thumbnail(image, side: LH.Icon.row)
-                Self.iconCache.setObject(thumb, forKey: raw as NSString)
-                Self.logIcon(base, "remote-ok", "bytes=\(data.count)")
-                apply(thumb)
-            }
-        }
-        task.resume()
-        return task
+        Self.logIcon(base, "remote-disabled", raw)
+        apply(nil)
+        return nil
     }
 
     /// PreferenceBundle 内常见图标文件名（按优先级）。
