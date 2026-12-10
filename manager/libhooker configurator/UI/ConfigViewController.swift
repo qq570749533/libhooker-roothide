@@ -11,8 +11,10 @@ import UIKit
 struct TweakConfig {
     let name: String // Exact filename, including .dylib, is the engine key.
     var state: Bool
+    /// 展示标题：优先中文包名 / 中文描述，回退英文包名或基名；仅用于显示与排序，不作主键。
+    var title: String
 
-    /// 1.5.8：只用于显示和排序——去掉前导/尾随空白（如 " Crane.dylib"）和 .dylib；保存仍用原始文件名。
+    /// 1.5.8：只用于兜底——去掉前导/尾随空白（如 " Crane.dylib"）和 .dylib；保存仍用原始文件名。
     var displayName: String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
@@ -418,7 +420,7 @@ class ConfigViewController: UITableViewController {
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "TweakCell", for: indexPath) as! ConfigSwitch
         let tweak = visibleTweaks[indexPath.row]
-        cell.textLabel?.text = tweak.displayName
+        cell.textLabel?.text = tweak.title
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.control.lhSetOn(tweak.state, animated: false)
@@ -451,6 +453,54 @@ class ConfigViewController: UITableViewController {
     }()
     /// dylib / plist 基名 -> 软件包 id（惰性构建，整 App 共享一份）。
     private static var baseNameToPackage: [String: String]?
+    private static var packageById: [String: Package]?
+
+    private static func loadPackageById() -> [String: Package] {
+        if let cached = packageById { return cached }
+        let list = PackageListManager.shared.packagesList()
+        packageById = list
+        return list
+    }
+
+    /// 判断字符串是否含汉字。
+    private static func containsCJK(_ text: String) -> Bool {
+        text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
+    }
+
+    /// 从多行描述中取第一条含中文的关键描述：去列表前缀、截到首句、超长截断。
+    private static func chineseLine(in description: String) -> String? {
+        for raw in description.components(separatedBy: .newlines) {
+            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.hasPrefix("*") || line.hasPrefix("-") {
+                line = String(line.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard containsCJK(line) else { continue }
+            for punct in ["。", "！", "？", "!", "?"] {
+                if let r = line.range(of: punct) { line = String(line[..<r.lowerBound]); break }
+            }
+            if line.count > 40 { line = String(line.prefix(40)) + "…" }
+            return line.isEmpty ? nil : line
+        }
+        return nil
+    }
+
+    /// 展示标题解析：中文包名 → 中文描述 → 英文包名 → dylib 基名。
+    private static func displayTitle(forDylibName name: String) -> String {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
+        guard let pid = loadPackageMap()[base],
+              let pkg = loadPackageById()[pid] else { return base }
+        if let nm = pkg.name?.trimmingCharacters(in: .whitespacesAndNewlines), !nm.isEmpty, containsCJK(nm) {
+            return nm
+        }
+        if let desc = pkg.rawControl["description"], let zh = chineseLine(in: desc), !zh.isEmpty {
+            return zh
+        }
+        if let nm = pkg.name?.trimmingCharacters(in: .whitespacesAndNewlines), !nm.isEmpty {
+            return nm
+        }
+        return base
+    }
 
     private static func loadPackageMap() -> [String: String] {
         if let cached = baseNameToPackage { return cached }
@@ -518,7 +568,7 @@ class ConfigViewController: UITableViewController {
         guard isInteractive else { return }
         let key = Self.noteKey(for: tweak)
         let current = Self.notesCache[key] ?? ""
-        let alert = UIAlertController(title: tweak.displayName,
+        let alert = UIAlertController(title: tweak.title,
                                       message: String(localizationKey: "Set a note for this tweak (leave blank to clear)."),
                                       preferredStyle: .alert)
         alert.addTextField { field in
@@ -568,7 +618,9 @@ class ConfigViewController: UITableViewController {
         if text.isEmpty { visibleTweaks = tweaksList }
         else {
             visibleTweaks = tweaksList.filter {
-                $0.displayName.localizedCaseInsensitiveContains(text) || $0.name.localizedCaseInsensitiveContains(text)
+                $0.title.localizedCaseInsensitiveContains(text)
+                    || $0.displayName.localizedCaseInsensitiveContains(text)
+                    || $0.name.localizedCaseInsensitiveContains(text)
             }
         }
     }
@@ -734,11 +786,11 @@ class ConfigViewController: UITableViewController {
             .filter { LHProcessConfiguration.isTweakFilename($0.key) }
         for filename in filenames where tweaks[filename] == nil { tweaks[filename] = false }
         let previousOrder = tweaksList.map { $0.name }
-        tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value) }
+        tweaksList = tweaks.map { TweakConfig(name: $0.key, state: $0.value, title: Self.displayTitle(forDylibName: $0.key)) }
             .sorted {
-                // 启用（开启）置顶、禁用在后；同一组内按显示名字母序，name 兜底。
+                // 启用（开启）置顶、禁用在后；同一组内按标题字母序，name 兜底。
                 if $0.state != $1.state { return $0.state && !$1.state }
-                let order = $0.displayName.localizedCaseInsensitiveCompare($1.displayName)
+                let order = $0.title.localizedCaseInsensitiveCompare($1.title)
                 return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
             }
         section2OrderChanged = previousOrder != tweaksList.map { $0.name }
