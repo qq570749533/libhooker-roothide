@@ -472,7 +472,7 @@ class RootTableViewController: BaseTableViewController {
                 #else
                 return UITableViewCell()
                 #endif
-            case .compatibility, .defaults, .restore, .reset, .repairFile:
+            case .compatibility, .defaults, .restore, .backup, .reset, .repairFile:
                 let cell = reusableCell(withStyle: .default, reuseIdentifier: "DefaultCell")
                 let row = globalRows[indexPath.row]
                 let key: String
