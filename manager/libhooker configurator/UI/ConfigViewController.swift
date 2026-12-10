@@ -459,6 +459,27 @@ class ConfigViewController: UITableViewController {
         let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.notes.plist")
         return URL(fileURLWithPath: path)
     }()
+    /// 图标诊断日志：记录每行图标取值分支与远程结果，便于真机回传定位。
+    private static let iconDebugURL: URL = {
+        let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.icondebug.plist")
+        return URL(fileURLWithPath: path)
+    }()
+    private static var iconDebug: [String: [String: String]] = [:]
+    private static func logIcon(_ key: String, _ status: String, _ detail: String) {
+        var entry = iconDebug[key] ?? [:]
+        entry["status"] = status
+        if !detail.isEmpty { entry["detail"] = detail }
+        iconDebug[key] = entry
+        let snapshot = iconDebug
+        DispatchQueue.global().async {
+            do {
+                let dir = Self.iconDebugURL.deletingLastPathComponent()
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                let data = try PropertyListSerialization.data(fromPropertyList: snapshot, format: .binary, options: 0)
+                try data.write(to: Self.iconDebugURL, options: .atomic)
+            } catch { /* 诊断落盘失败不影响功能 */ }
+        }
+    }
     private static var notesCache: [String: String] = {
         (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
     }()
@@ -667,33 +688,48 @@ class ConfigViewController: UITableViewController {
 
         // 0. 本地 bundle 内嵌图标优先（control Icon 缺失或远程不可达时离线兜底）。
         if let bundleIcon = loadBundleIcon(base: base, pid: pid) {
+            Self.logIcon(base, "local-bundle", pid ?? "")
             apply(bundleIcon)
             return nil
         }
 
-        guard let raw = raw, !raw.isEmpty else { apply(nil); return nil }
+        guard let raw = raw, !raw.isEmpty else {
+            Self.logIcon(base, pid == nil ? "no-map" : "no-icon", pid ?? "")
+            apply(nil); return nil
+        }
         if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
         guard !failedIcons.contains(raw) else { apply(nil); return nil }
 
         if raw.hasPrefix("file://") || raw.hasPrefix("/") {
             let icon = loadLocalIcon(raw)
             if icon == nil { failedIcons.insert(raw) }
+            Self.logIcon(base, icon == nil ? "local-file-fail" : "local-file", pid ?? "")
             apply(icon)
             return nil
         }
         guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
-            failedIcons.insert(raw); apply(nil); return nil
+            failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
         }
         let task = URLSession.shared.dataTask(with: url) { data, _, error in
             DispatchQueue.main.async {
-                if error == nil, let data = data, let image = UIImage(data: data) {
-                    let thumb = Self.thumbnail(image, side: LH.Icon.row)
-                    Self.iconCache.setObject(thumb, forKey: raw as NSString)
-                    apply(thumb)
-                } else {
-                    Self.failedIcons.insert(raw)
+                if let error = error as NSError? {
+                    // 复用导致的取消不算永久失败，不写入失败集合。
+                    if error.code != NSURLErrorCancelled {
+                        Self.failedIcons.insert(raw)
+                        Self.logIcon(base, "remote-fail", "code=\(error.code) \(error.localizedDescription)")
+                    }
                     apply(nil)
+                    return
                 }
+                guard let data = data, let image = UIImage(data: data) else {
+                    Self.failedIcons.insert(raw)
+                    Self.logIcon(base, "decode-fail", "bytes=\(data?.count ?? 0) \(raw)")
+                    apply(nil); return
+                }
+                let thumb = Self.thumbnail(image, side: LH.Icon.row)
+                Self.iconCache.setObject(thumb, forKey: raw as NSString)
+                Self.logIcon(base, "remote-ok", "bytes=\(data.count)")
+                apply(thumb)
             }
         }
         task.resume()
