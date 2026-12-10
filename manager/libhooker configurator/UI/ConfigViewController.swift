@@ -465,6 +465,8 @@ class ConfigViewController: UITableViewController {
     /// dylib / plist 基名 -> 软件包 id（惰性构建，整 App 共享一份）。
     private static var baseNameToPackage: [String: String]?
     private static var packageById: [String: Package]?
+    /// pid -> 该包安装的 PreferenceBundle 目录（来自 dpkg info/*.list 中含 .bundle 的路径）。
+    private static var pidToBundles: [String: [String]]?
 
     private static func loadPackageById() -> [String: Package] {
         if let cached = packageById { return cached }
@@ -500,6 +502,7 @@ class ConfigViewController: UITableViewController {
     private static func loadPackageMap() -> [String: String] {
         if let cached = baseNameToPackage { return cached }
         var map: [String: String] = [:]
+        var bundles: [String: [String]] = [:]
         let infoDir = PackageListManager.shared.dpkgDir().appendingPathComponent("info")
         let fm = FileManager.default
         if let files = try? fm.contentsOfDirectory(atPath: infoDir.path) {
@@ -510,7 +513,16 @@ class ConfigViewController: UITableViewController {
                 let listPath = infoDir.appendingPathComponent(file)
                 let list = (try? String(contentsOf: listPath, encoding: .utf8)) ?? ""
                 for line in list.components(separatedBy: .newlines) {
-                    let base = (line as NSString).lastPathComponent
+                    let full = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !full.isEmpty else { continue }
+                    // 收集该包安装的 PreferenceBundle 目录（截到 .bundle 段为止）。
+                    if let r = full.range(of: ".bundle", options: .caseInsensitive) {
+                        let bundleDir = String(full[..<r.upperBound])
+                        if !bundleDir.isEmpty, !(bundles[pid]?.contains(bundleDir) ?? false) {
+                            bundles[pid, default: []].append(bundleDir)
+                        }
+                    }
+                    let base = (full as NSString).lastPathComponent
                     guard !base.isEmpty else { continue }
                     let key: String?
                     if base.hasSuffix(".dylib") {
@@ -525,6 +537,7 @@ class ConfigViewController: UITableViewController {
             }
         }
         baseNameToPackage = map
+        pidToBundles = bundles
         return map
     }
 
@@ -642,16 +655,23 @@ class ConfigViewController: UITableViewController {
     /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或下载。
     private static var failedIcons = Set<String>()
 
-    /// 包图标：本地 file 路径同步读盘；远程 http/https 先查缓存再异步下载并缓存。
-    /// 返回进行中的下载任务（cell 复用时取消），无任务返回 nil。
+    /// 包图标：优先本地 PreferenceBundle 内嵌图标（离线），其次 control 本地 file 路径，
+    /// 最后才异步下载远程 http/https。返回进行中的下载任务（cell 复用时取消），无任务返回 nil。
     @discardableResult
     private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
-        guard let pid = loadPackageMap()[base],
-              let pkg = loadPackageById()[pid],
-              let raw = pkg.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else { apply(nil); return nil }
+        let pid = loadPackageMap()[base]
+        let pkg = pid.flatMap { loadPackageById()[$0] }
+        let raw = pkg?.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // 0. 本地 bundle 内嵌图标优先（control Icon 缺失或远程不可达时离线兜底）。
+        if let bundleIcon = loadBundleIcon(base: base, pid: pid) {
+            apply(bundleIcon)
+            return nil
+        }
+
+        guard let raw = raw, !raw.isEmpty else { apply(nil); return nil }
         if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
         guard !failedIcons.contains(raw) else { apply(nil); return nil }
 
@@ -678,6 +698,38 @@ class ConfigViewController: UITableViewController {
         }
         task.resume()
         return task
+    }
+
+    /// PreferenceBundle 内常见图标文件名（按优先级）。
+    private static let bundleIconNames = [
+        "icon@3x.png", "icon@2x.png", "icon.png",
+        "Icon@3x.png", "Icon@2x.png", "Icon.png",
+        "icon@3x~ipad.png", "logo.png", "logo@3x.png",
+    ]
+
+    /// 读 PreferenceBundle 内嵌图标：优先经包安装清单定位 bundle 目录，再按同名目录兜底。
+    /// 命中读盘并缩略图进缓存（缓存键为文件路径）；未命中返回 nil，交由远程链路兜底。
+    private static func loadBundleIcon(base: String, pid: String?) -> UIImage? {
+        var dirs: [String] = []
+        if let pid = pid { dirs += pidToBundles?[pid] ?? [] }
+        // 同名约定兜底：PreferenceBundles/<base>.bundle（目录不存在时读盘自然失败，无副作用）。
+        dirs.append("/Library/PreferenceBundles/\(base).bundle")
+        for rawDir in dirs where !rawDir.isEmpty {
+            let dir: String
+            if rawDir.hasPrefix("/var/jb") || rawDir.hasPrefix("/rootfs") || rawDir.hasPrefix("/var/mobile") {
+                dir = rawDir
+            } else {
+                dir = LHPaths.jailbreak(rawDir)
+            }
+            for name in bundleIconNames {
+                let path = dir.hasSuffix("/") ? dir + name : dir + "/" + name
+                guard let image = UIImage(contentsOfFile: path) else { continue }
+                let thumb = thumbnail(image, side: LH.Icon.row)
+                iconCache.setObject(thumb, forKey: path as NSString)
+                return thumb
+            }
+        }
+        return nil
     }
 
     /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载，缩略图进缓存。
