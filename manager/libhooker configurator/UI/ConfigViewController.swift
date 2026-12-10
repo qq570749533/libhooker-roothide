@@ -423,8 +423,7 @@ class ConfigViewController: UITableViewController {
         cell.rowIdentifier = tweak.name
         cell.textLabel?.text = tweak.title
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
-        cell.iconTask?.cancel()
-        cell.iconTask = Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
+        Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
             guard let cell = cell, cell.rowIdentifier == tweak.name else { return }
             cell.imageView?.image = icon ?? Self.tweakIcon(selected: tweak.state)
         }
@@ -630,50 +629,35 @@ class ConfigViewController: UITableViewController {
         SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"], tint: selected ? .brand : .muted)
     }
 
-    /// 图标缩略图缓存（本地路径与远程 URL 共用）：NSCache 在内存紧张时自动驱逐，避免只增不减。
+    /// 图标缩略图缓存：NSCache 在内存紧张时自动驱逐，避免只增不减。
     private static let iconCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
         cache.countLimit = 120
         return cache
     }()
-    /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或重复下载。
+    /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘。
     private static var failedIcons = Set<String>()
 
-    /// 包图标：本地 file 路径同步读取；远程 URL 先查缓存再异步下载。返回进行中的下载任务（可在 cell 复用时取消），无任务返回 nil。
-    @discardableResult
-    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
+    /// 包图标：仅读取本地图标路径（RootHide 构建不联网，不下载远程 URL）；不可用地址回退占位。
+    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         guard let pid = loadPackageMap()[base],
               let pkg = loadPackageById()[pid],
               let raw = pkg.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !raw.isEmpty else { apply(nil); return nil }
-        if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
-        guard !failedIcons.contains(raw) else { apply(nil); return nil }
+              !raw.isEmpty else { apply(nil); return }
+        if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return }
+        guard !failedIcons.contains(raw) else { apply(nil); return }
 
-        if raw.hasPrefix("file://") || raw.hasPrefix("/") {
-            let icon = loadLocalIcon(raw)
-            if icon == nil { failedIcons.insert(raw) }
-            apply(icon)
-            return nil
+        // 只接受本地文件路径；http/https 等远程地址不联网拉取，直接回退占位。
+        guard raw.hasPrefix("file://") || raw.hasPrefix("/") else {
+            failedIcons.insert(raw)
+            apply(nil)
+            return
         }
-        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
-            failedIcons.insert(raw); apply(nil); return nil
-        }
-        let task = URLSession.shared.dataTask(with: url) { data, _, error in
-            DispatchQueue.main.async {
-                if error == nil, let data = data, let image = UIImage(data: data) {
-                    let thumb = Self.thumbnail(image, side: LH.Icon.row)
-                    Self.iconCache.setObject(thumb, forKey: raw as NSString)
-                    apply(thumb)
-                } else {
-                    Self.failedIcons.insert(raw)
-                    apply(nil)
-                }
-            }
-        }
-        task.resume()
-        return task
+        let icon = loadLocalIcon(raw)
+        if icon == nil { failedIcons.insert(raw) }
+        apply(icon)
     }
 
     /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载，缩略图进缓存。
@@ -693,7 +677,7 @@ class ConfigViewController: UITableViewController {
         return thumb
     }
 
-    /// 等比铺满正方形图标框，套超椭圆圆角，避免远程/本地图尺寸不一。
+    /// 等比铺满正方形图标框，套超椭圆圆角，避免不同图标尺寸不一。
     private static func thumbnail(_ image: UIImage, side: CGFloat) -> UIImage {
         let rect = CGRect(x: 0, y: 0, width: side, height: side)
         let renderer = UIGraphicsImageRenderer(size: rect.size)
