@@ -182,7 +182,7 @@
 "Replaces the whole libhooker configuration, both modes included." = "Replaces the whole libhooker configuration, both modes included.";
 "Long-press a backup to delete it." = "Long-press a backup to delete it.";
 "Delete Backup" = "Delete Backup";
-"Tap a tweak name to edit its note; long-press to open it in Sileo." = "Tap a tweak name to edit its note; long-press to open it in Sileo.";
+"Tap a tweak name to edit its note; long-press to open it in Sileo." = "Tap the left side for the full description, the right side to edit the note; long-press to open in Sileo.";
 "Restore Backup" = "Restore Backup";
 "Backup Configuration" = "Backup Configuration";
 "A backup of the current configuration was saved." = "A backup of the current configuration was saved.";
@@ -243,6 +243,7 @@
 "Save" = "Save";
 "Note" = "Note";
 "Set a note for this tweak (leave blank to clear)." = "Set a note for this tweak (leave blank to clear).";
+"No description available." = "No description available.";
 "Unable to Open" = "Unable to Open";
 "This tweak is not registered in the package manager, so it cannot be opened in Sileo." = "This tweak is not registered in the package manager, so it cannot be opened in Sileo.";
 "Sileo is not installed, or the tweak cannot be opened." = "Sileo is not installed, or the tweak cannot be opened.";

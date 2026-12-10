@@ -420,8 +420,13 @@ class ConfigViewController: UITableViewController {
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "TweakCell", for: indexPath) as! ConfigSwitch
         let tweak = visibleTweaks[indexPath.row]
+        cell.rowIdentifier = tweak.name
         cell.textLabel?.text = tweak.title
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
+        Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
+            guard let cell = cell, cell.rowIdentifier == tweak.name else { return }
+            cell.imageView?.image = icon ?? Self.tweakIcon(selected: tweak.state)
+        }
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.control.lhSetOn(tweak.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
@@ -436,6 +441,8 @@ class ConfigViewController: UITableViewController {
             self.tweaksList[index].state = state
             self.save()
         }
+        // 左半区点击：查看完整描述；右半区点击：编辑备注；长按：在 Sileo 打开。
+        cell.onTapDescription = { [weak self] in self?.showDescription(for: tweak) }
         cell.onTapNote = { [weak self] in self?.editNote(for: tweak) }
         cell.onLongPressOpen = { [weak self] in self?.openInSileo(for: tweak) }
         return cell
@@ -462,44 +469,28 @@ class ConfigViewController: UITableViewController {
         return list
     }
 
-    /// 判断字符串是否含汉字。
-    private static func containsCJK(_ text: String) -> Bool {
-        text.range(of: #"\p{Han}"#, options: .regularExpression) != nil
-    }
-
-    /// 从多行描述中取第一条含中文的关键描述：去列表前缀、截到首句、超长截断。
-    private static func chineseLine(in description: String) -> String? {
-        for raw in description.components(separatedBy: .newlines) {
-            var line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.hasPrefix("*") || line.hasPrefix("-") {
-                line = String(line.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            guard containsCJK(line) else { continue }
-            for punct in ["。", "！", "？", "!", "?"] {
-                if let r = line.range(of: punct) { line = String(line[..<r.lowerBound]); break }
-            }
-            if line.count > 40 { line = String(line.prefix(40)) + "…" }
-            return line.isEmpty ? nil : line
-        }
-        return nil
-    }
-
-    /// 展示标题解析：中文包名 → 中文描述 → 英文包名 → dylib 基名。
+    /// 展示标题解析：优先 control 包名（中文包名保留中文），取不到再用 dylib 基名。
+    /// 完整描述不塞进标题，点击左侧单独弹窗查看。
     private static func displayTitle(forDylibName name: String) -> String {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         guard let pid = loadPackageMap()[base],
               let pkg = loadPackageById()[pid] else { return base }
-        if let nm = pkg.name?.trimmingCharacters(in: .whitespacesAndNewlines), !nm.isEmpty, containsCJK(nm) {
-            return nm
-        }
-        if let desc = pkg.rawControl["description"], let zh = chineseLine(in: desc), !zh.isEmpty {
-            return zh
-        }
         if let nm = pkg.name?.trimmingCharacters(in: .whitespacesAndNewlines), !nm.isEmpty {
             return nm
         }
         return base
+    }
+
+    /// 取插件包完整描述（多行合并去首尾空白）；无描述返回 nil。
+    private static func packageDescription(forDylibName name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
+        guard let pid = loadPackageMap()[base],
+              let pkg = loadPackageById()[pid],
+              let desc = pkg.rawControl["description"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !desc.isEmpty else { return nil }
+        return desc
     }
 
     private static func loadPackageMap() -> [String: String] {
@@ -562,6 +553,14 @@ class ConfigViewController: UITableViewController {
     static func clearPersistedNotes() {
         notesCache.removeAll()
         try? FileManager.default.removeItem(at: notesURL)
+    }
+
+    /// 点击左半区：只读展示该插件完整描述（备注编辑走右侧）。
+    private func showDescription(for tweak: TweakConfig) {
+        guard isInteractive else { return }
+        let desc = Self.packageDescription(forDylibName: tweak.name)
+        let message = desc ?? String(localizationKey: "No description available.")
+        showSimpleAlert(title: tweak.title, message: message)
     }
 
     private func editNote(for tweak: TweakConfig) {
@@ -628,6 +627,61 @@ class ConfigViewController: UITableViewController {
     /// 1.5.8：插件行图标——选中品牌紫，未选中灰（以前颜色参数被忽略，全是紫色）。
     private static func tweakIcon(selected: Bool) -> UIImage? {
         SettingsIcon.make(["puzzlepiece.extension.fill", "puzzlepiece.fill", "cube.fill"], tint: selected ? .brand : .muted)
+    }
+
+    /// 远程图标内存缓存（按图标 URL 复用，避免重复下载）。
+    private static var remoteIconCache: [String: UIImage] = [:]
+
+    /// 包图标：本地 file 路径同步读取；远程 URL 先查缓存再异步下载；都没有回 nil（调用方回退占位拼图）。
+    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
+        guard let pid = loadPackageMap()[base],
+              let pkg = loadPackageById()[pid],
+              let raw = pkg.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { apply(nil); return }
+
+        if raw.hasPrefix("file://") || raw.hasPrefix("/") {
+            apply(loadLocalIcon(raw))
+            return
+        }
+        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else { apply(nil); return }
+        if let cached = remoteIconCache[raw] { apply(cached); return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data = data, let image = UIImage(data: data) else {
+                DispatchQueue.main.async { apply(nil) }; return
+            }
+            let thumb = Self.thumbnail(image, side: LH.Icon.row)
+            remoteIconCache[raw] = thumb
+            DispatchQueue.main.async { apply(thumb) }
+        }.resume()
+    }
+
+    /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载。
+    private static func loadLocalIcon(_ raw: String) -> UIImage? {
+        var path = raw
+        if path.hasPrefix("file://") { path = String(path.dropFirst(7)) }
+        guard path.hasPrefix("/") else { return nil }
+        let mapped: String
+        if path.hasPrefix("/var/jb") || path.hasPrefix("/rootfs") || path.hasPrefix("/var/mobile") {
+            mapped = path
+        } else {
+            mapped = LHPaths.jailbreak(path)
+        }
+        guard let image = UIImage(contentsOfFile: mapped) else { return nil }
+        return thumbnail(image, side: LH.Icon.row)
+    }
+
+    /// 等比铺满正方形图标框，套超椭圆圆角，避免远程/本地图尺寸不一。
+    private static func thumbnail(_ image: UIImage, side: CGFloat) -> UIImage {
+        let rect = CGRect(x: 0, y: 0, width: side, height: side)
+        let renderer = UIGraphicsImageRenderer(size: rect.size)
+        return renderer.image { ctx in
+            Squircle.path(in: rect, exponent: 4.6).addClip()
+            let scale = max(side / image.size.width, side / image.size.height)
+            let dw = image.size.width * scale, dh = image.size.height * scale
+            image.draw(in: CGRect(x: (side - dw) / 2, y: (side - dh) / 2, width: dw, height: dh))
+        }.withRenderingMode(.alwaysOriginal)
     }
 
     /// 允许模式且一个插件都没选：此进程不会加载任何插件，橙色提示。
