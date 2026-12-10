@@ -5,9 +5,9 @@ project_type: ios
 
 app:
   envs:
-    - THEOS: /Users/builder/theos
+    - THEOS: "$HOME/theos"
       opts:
-        is_expand: false
+        is_expand: true
     - THEOS_PACKAGE_SCHEME: roothide
       opts:
         is_expand: false
