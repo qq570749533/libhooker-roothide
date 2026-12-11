@@ -179,6 +179,16 @@ class ConfigViewController: UITableViewController {
         }
     }
 
+    /// 插件行上下留白略加大：两行（备注/描述）给 60pt，单行给 46pt，分隔线与文字、相邻条目间距更宽松。
+    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard indexPath.section == 2 else { return UITableView.automaticDimension }
+        let tweak = visibleTweaks[indexPath.row]
+        let hasNote = !(Self.notesCache[Self.noteKey(for: tweak)] ?? "").isEmpty
+        let desc = Self.packageDescription(forDylibName: tweak.name)
+        let hasDesc = desc != nil && !desc!.isEmpty
+        return (hasNote || hasDesc) ? 60 : 46
+    }
+
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         cell.isUserInteractionEnabled = isInteractive
         cell.contentView.alpha = isInteractive ? 1 : 0.5
@@ -433,11 +443,20 @@ class ConfigViewController: UITableViewController {
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.control.lhSetOn(tweak.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
-        // 备注副标题：有备注显示灰色小字，无备注清空。
+        // 副标题：优先显示人工备注（13pt）；无备注则显示插件包描述（12pt 灰色小字），两者皆空则清空。
         let note = Self.notesCache[Self.noteKey(for: tweak)] ?? ""
-        cell.detailTextLabel?.text = note.isEmpty ? nil : note
+        let detail: String?
+        if !note.isEmpty {
+            detail = note
+            cell.detailTextLabel?.font = LH.Font.subtitle
+        } else if let desc = Self.packageDescription(forDylibName: tweak.name), !desc.isEmpty {
+            detail = desc
+            cell.detailTextLabel?.font = LH.Font.caption
+        } else {
+            detail = nil
+        }
+        cell.detailTextLabel?.text = detail
         cell.detailTextLabel?.textColor = .lhSecondaryLabel
-        cell.detailTextLabel?.font = LH.Font.subtitle
         cell.saveFunc = { [weak self] state in
             guard let self = self, self.isInteractive,
                   let index = self.tweaksList.firstIndex(where: { $0.name == tweak.name }) else { return }
@@ -553,7 +572,7 @@ class ConfigViewController: UITableViewController {
         return tweak.displayName
     }
 
-    private func persistNotes() {
+    private static func persistNotes() {
         do {
             let dir = Self.notesURL.deletingLastPathComponent()
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -561,8 +580,17 @@ class ConfigViewController: UITableViewController {
             let data = try PropertyListSerialization.data(fromPropertyList: Self.notesCache, format: .binary, options: 0)
             try data.write(to: Self.notesURL, options: .atomic)
         } catch {
-            showPreferenceError()
+            // 备注落盘失败不阻断主流程，下次编辑再写。
         }
+    }
+
+    /// 当前全部插件备注（供备份本体快照写入）。
+    static var persistedNotes: [String: String] { notesCache }
+
+    /// 从备份快照还原备注：覆盖内存缓存并落盘；空快照清空全部备注。
+    static func restorePersistedNotes(_ notes: [String: Any]?) {
+        notesCache = notes as? [String: String] ?? [:]
+        persistNotes()
     }
 
     /// 重置配置时一并清空全部插件备注：内存缓存与独立 plist 同时清除。
@@ -596,7 +624,7 @@ class ConfigViewController: UITableViewController {
             let newValue = alert.textFields?.first?.text ?? ""
             if newValue.isEmpty { Self.notesCache.removeValue(forKey: key) }
             else { Self.notesCache[key] = newValue }
-            self.persistNotes()
+            Self.persistNotes()
             self.refreshNoteRow(for: tweak)
         })
         present(alert, animated: true)

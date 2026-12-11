@@ -952,7 +952,13 @@ extension RootTableViewController {
                 guard let self = self else { return }
                 let defaults = LHUserDefaults.standard
                 let tree: [String: Any]
-                do { tree = try LHConfigMigration.readBackup(backup) } catch {
+                do {
+                    var loaded = try LHConfigMigration.readBackup(backup)
+                    // 备份快照里的插件备注先取出还原，再从主偏好树剥离，不写回引擎配置。
+                    let savedNotes = loaded.removeValue(forKey: "configuratorNotes")
+                    ConfigViewController.restorePersistedNotes(savedNotes as? [String: Any])
+                    tree = loaded
+                } catch {
                     self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
                     return
                 }
@@ -1364,6 +1370,7 @@ enum LH {
         static var rowTitle: UIFont { LHFont.body() }
         static var tileTitle: UIFont { LHFont.scaled(15, .semibold, style: .subheadline) }
         static var subtitle: UIFont { LHFont.scaled(13, .regular, style: .footnote) }
+        static var caption: UIFont { LHFont.scaled(12, .regular, style: .caption1) }
         static var chip: UIFont { LHFont.scaled(12, .semibold, style: .caption1) }
         static var emptyTitle: UIFont { LHFont.scaled(17, .semibold, style: .headline) }
     }

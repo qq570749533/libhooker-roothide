@@ -667,12 +667,15 @@ final class LHUserDefaults {
         }
     }
 
-    /// Under the lock: back up exactly the bytes just read (a symbolic link: its target's bytes, else the
-    /// link itself; an oversized file: a copy). A failure aborts the save.
+    /// Under the lock: snapshot the just-read tree, with the current plugin notes merged in under a
+    /// key the engine ignores, so a later restore brings the notes back. A failure aborts the save.
     private func backUp(_ snapshot: Snapshot, of url: URL) throws {
         do {
-            if let raw = snapshot.raw { try LHConfigMigration.backup(raw, of: url) }
-            else { try LHConfigMigration.backup(url, fileManager: fileManager, prune: false) }
+            var tree = snapshot.values
+            if let raw = snapshot.raw, let parsed = Self.parse(raw) { tree = parsed }
+            tree["configuratorNotes"] = ConfigViewController.persistedNotes
+            let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .binary, options: 0)
+            try LHConfigMigration.backup(data, of: url)
         } catch {
             let underlying = error as NSError
             throw NSError(domain: underlying.domain, code: underlying.code, userInfo: [
