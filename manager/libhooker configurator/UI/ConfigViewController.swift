@@ -758,8 +758,8 @@ class ConfigViewController: UITableViewController {
         return URLSession(configuration: cfg)
     }()
 
-    /// 包图标：本地 PreferenceBundle 内嵌图标优先，其次 control 本地 file 路径，
-    /// 最后异步下载远程 http/https 图标；返回进行中的下载任务（cell 复用时取消），无任务返回 nil。
+    /// 包图标：本地 PreferenceBundle 内嵌图标优先，其次 status 账本 / lists 索引 Icon，
+    /// 再走本地 file 路径，最后 depiction headerImage 联网下载；返回进行中任务（cell 复用时取消）。
     @discardableResult
     private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -779,7 +779,11 @@ class ConfigViewController: UITableViewController {
         }
 
         guard let raw = raw, !raw.isEmpty else {
-            Self.logIcon(base, pid == nil ? "no-map" : "no-icon", pid ?? "")
+            // 本地 bundle、status 账本、lists 索引都无图标时，最后尝试 depiction headerImage 联网兜底。
+            if let pid = pid {
+                return Self.loadDepictionIcon(pid: pid, base: base, apply: apply)
+            }
+            Self.logIcon(base, "no-map", "")
             apply(nil); return nil
         }
         if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
@@ -792,31 +796,90 @@ class ConfigViewController: UITableViewController {
             apply(icon)
             return nil
         }
-        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
+        guard let scheme = URL(string: raw)?.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
         }
-        let task = Self.iconSession.dataTask(with: url) { data, _, error in
+        return Self.downloadRemoteIcon(url: raw, base: base, pid: pid ?? "", apply: apply)
+    }
+
+    /// 远程下载图标：命中缓存直接回填，否则起 dataTask 拉取、解码、缩略图入缓存，结果写诊断。
+    @discardableResult
+    private static func downloadRemoteIcon(url: String, base: String, pid: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
+        guard let u = URL(string: url) else { Self.logIcon(base, "bad-url", url); apply(nil); return nil }
+        if let cached = iconCache.object(forKey: u.absoluteString as NSString) { apply(cached); return nil }
+        guard !failedIcons.contains(u.absoluteString) else { apply(nil); return nil }
+        let task = Self.iconSession.dataTask(with: u) { data, _, error in
             DispatchQueue.main.async {
                 if let error = error {
                     // 复用导致的取消不算永久失败。
                     if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
-                    failedIcons.insert(raw)
+                    failedIcons.insert(u.absoluteString)
                     Self.logIcon(base, "remote-fail", "code=\((error as NSError).code) \(error.localizedDescription)")
                     apply(nil); return
                 }
                 guard let data = data, let image = UIImage(data: data) else {
-                    failedIcons.insert(raw)
+                    failedIcons.insert(u.absoluteString)
                     Self.logIcon(base, "decode-fail", "bytes=\(data?.count ?? 0)")
                     apply(nil); return
                 }
                 let thumb = Self.thumbnail(image, side: LH.Icon.row)
-                Self.iconCache.setObject(thumb, forKey: raw as NSString)
+                Self.iconCache.setObject(thumb, forKey: u.absoluteString as NSString)
                 Self.logIcon(base, "remote-ok", "bytes=\(data.count)")
                 apply(thumb)
             }
         }
         task.resume()
         return task
+    }
+
+    /// depiction 兜底：拉取 Sileodepiction/Depiction 的 js.json，正则提取 headerImage/icon 图标地址，再走远程下载。
+    private static func loadDepictionIcon(pid: String, base: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
+        guard let pkg = loadPackageById()[pid] else {
+            Self.logIcon(base, "no-icon", pid); apply(nil); return nil
+        }
+        let dep = (pkg.rawControl["sileodepiction"] ?? pkg.rawControl["depiction"])?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard let depURL = URL(string: dep), let scheme = depURL.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else {
+            Self.logIcon(base, "no-icon", pid); apply(nil); return nil
+        }
+        let task = Self.iconSession.dataTask(with: depURL) { data, _, error in
+            DispatchQueue.main.async {
+                if let error = error {
+                    if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
+                    Self.logIcon(base, "depiction-fail", "code=\((error as NSError).code)")
+                    apply(nil); return
+                }
+                guard let data = data, let text = String(data: data, encoding: .utf8) else {
+                    Self.logIcon(base, "depiction-fail", "bytes=\(data?.count ?? 0)")
+                    apply(nil); return
+                }
+                guard let imageURL = Self.depictionImageURL(in: text) else {
+                    Self.logIcon(base, "depiction-noimage", dep)
+                    apply(nil); return
+                }
+                Self.downloadRemoteIcon(url: imageURL, base: base, pid: pid, apply: apply)
+            }
+        }
+        task.resume()
+        return task
+    }
+
+    /// 从 depiction js.json 文本中提取首个 http/https 图标地址（headerImage > iconURL > icon > image）。
+    /// js.json 多为宽松 JSON（尾逗号等），用字段正则提取而非全量解析，避免解析失败。
+    private static func depictionImageURL(in text: String) -> String? {
+        let keys = ["headerImage", "iconURL", "icon", "image"]
+        for key in keys {
+            guard let regex = try? NSRegularExpression(pattern: "\"\(key)\"\\s*:\\s*\"([^\"]+)\"") else { continue }
+            let range = NSRange(text.startIndex..., in: text)
+            guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges >= 2,
+                  let r = Range(match.range(at: 1), in: text) else { continue }
+            let url = String(text[r])
+            if let u = URL(string: url), let s = u.scheme?.lowercased(), s == "http" || s == "https" {
+                return url
+            }
+        }
+        return nil
     }
 
     /// PreferenceBundle 内常见图标文件名（按优先级）。
