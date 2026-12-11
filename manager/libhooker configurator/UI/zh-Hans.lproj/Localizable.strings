@@ -163,8 +163,10 @@
 "Repair" = "修复";
 "Repair Allowlist" = "修复白名单";
 "Replaces the whole libhooker configuration, both modes included." = "将替换整个 libhooker 配置（包括两种模式）。";
-"Long-press a backup to delete it." = "长按备份条目可删除该备份。";
+"Long-press a backup to rename or delete it." = "长按备份条目可改名、备注或删除。";
 "Delete Backup" = "删除备份";
+"Rename or Note" = "改名 / 备注";
+"Set a note for this backup (leave blank to clear)." = "为该备份设置备注（留空清除）。";
 "Tap a tweak name to edit its note; long-press to open it in Sileo." = "点击左侧查看完整描述，右侧修改备注；长按可在 Sileo 中打开。";
 "Restore Backup" = "恢复备份";
 "Backup Configuration" = "备份配置";

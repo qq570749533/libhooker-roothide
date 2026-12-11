@@ -925,7 +925,7 @@ extension RootTableViewController {
         }
         let sheet = LHAlertController(title: String(localizationKey: "Restore Backup"),
                                       message: String(localizationKey: "Replaces the whole libhooker configuration, both modes included.")
-                                        + "\n\n" + String(localizationKey: "Long-press a backup to delete it."),
+                                        + "\n\n" + String(localizationKey: "Long-press a backup to rename or delete it."),
                                       preferredStyle: .actionSheet)
         let parser = DateFormatter()
         parser.locale = Locale(identifier: "en_US_POSIX")
@@ -936,11 +936,14 @@ extension RootTableViewController {
         display.timeStyle = .medium
         for backup in backups {
             let stamp = LHConfigMigration.backupStamp(backup)
-            var title = parser.date(from: stamp.time).map { display.string(from: $0) } ?? stamp.time
-            if stamp.sequence > 0 { title += " (\(stamp.sequence + 1))" }
+            var subtitle = parser.date(from: stamp.time).map { display.string(from: $0) } ?? stamp.time
+            if stamp.sequence > 0 { subtitle += " (\(stamp.sequence + 1))" }
             if let tree = try? LHConfigMigration.readBackup(backup) {
-                title += " · " + String(localizationKey: LHConfigMode.current(in: tree) == .allow ? "Allowlist Mode" : "Denylist Mode")
+                subtitle += " · " + String(localizationKey: LHConfigMode.current(in: tree) == .allow ? "Allowlist Mode" : "Denylist Mode")
             }
+            // 备注优先展示；无备注回退到时间·模式。备注与副信息分两行。
+            let note = LHConfigMigration.backupNote(for: backup)
+            let title = note.isEmpty ? subtitle : note + "\n" + subtitle
             let action = LHAlertAction(title: title, style: .default) { [weak self] _ in
                 guard let self = self else { return }
                 let defaults = LHUserDefaults.standard
@@ -960,12 +963,50 @@ extension RootTableViewController {
             }
             action.longPressHandler = { [weak self, weak sheet] _ in
                 guard let self = self else { return }
-                self.confirmDeleteBackup(backup, title: title, from: sheet)
+                self.showBackupActions(for: backup, subtitle: subtitle, from: sheet)
             }
             sheet.addAction(action)
         }
         sheet.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
         present(sheet, animated: true)
+    }
+
+    /// 长按备份条目：弹出「备注/改名」「删除」操作菜单。
+    private func showBackupActions(for backup: URL, subtitle: String, from sheet: LHAlertController?) {
+        let menu = LHAlertController(title: String(localizationKey: "Restore Backup"),
+                                     message: subtitle,
+                                     preferredStyle: .actionSheet)
+        menu.addAction(LHAlertAction(title: String(localizationKey: "Rename or Note"), style: .default) { [weak self, weak menu, weak sheet] _ in
+            self?.editBackupNote(backup, menu: menu, from: sheet)
+        })
+        menu.addAction(LHAlertAction(title: String(localizationKey: "Delete Backup"), style: .destructive) { [weak self, weak sheet] _ in
+            self?.confirmDeleteBackup(backup, title: subtitle, from: sheet)
+        })
+        menu.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        sheet?.present(menu, animated: true)
+    }
+
+    /// 编辑/清除备份备注；保存后刷新备份列表。
+    private func editBackupNote(_ backup: URL, menu: LHAlertController?, from sheet: LHAlertController?) {
+        let existing = LHConfigMigration.backupNote(for: backup)
+        let alert = UIAlertController(title: String(localizationKey: "Rename or Note"),
+                                      message: String(localizationKey: "Set a note for this backup (leave blank to clear)."),
+                                      preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = existing
+            field.placeholder = String(localizationKey: "Note")
+        }
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self, weak menu, weak sheet] _ in
+            guard let self = self else { return }
+            let newValue = alert.textFields?.first?.text ?? ""
+            LHConfigMigration.setBackupNote(newValue, for: backup)
+            alert.dismiss(animated: false)
+            menu?.dismiss(animated: false)
+            sheet?.dismiss(animated: false)
+            self.showBackups(from: nil)
+        })
+        menu?.present(alert, animated: true)
     }
 
     /// 长按备份条目：确认后删除这一份备份，再刷新备份列表；删除失败保留列表并给出提示。

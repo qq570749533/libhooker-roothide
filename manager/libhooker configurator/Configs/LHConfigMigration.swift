@@ -296,7 +296,53 @@ enum LHConfigMigration {
     /// Delete a single backup file (manual cleanup from the restore list). Never touches the live preference file.
     /// Returns whether the file was actually removed, so the caller can surface a failure instead of dropping the entry silently.
     static func deleteBackup(_ backup: URL, fileManager: FileManager = .default) -> Bool {
-        (try? fileManager.removeItem(at: backup)) != nil
+        let removed = (try? fileManager.removeItem(at: backup)) != nil
+        if removed { forgetBackupNote(for: backup) }
+        return removed
+    }
+
+    // MARK: Backup notes (separate plist; never written into a backup that would restore over the config)
+
+    /// 备注独立偏好文件：备份文件名 → 备注字符串。不写入引擎主偏好，也不进备份本体（恢复不会带回备注）。
+    private static let backupNotesURL: URL = {
+        let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.backupnotes.plist")
+        return URL(fileURLWithPath: path)
+    }()
+
+    private static var backupNotesCache: [String: String] = {
+        (try? NSDictionary(contentsOf: backupNotesURL) as? [String: String]) ?? [:]
+    }()
+
+    /// 备份条目备注；无备注返回空串。
+    static func backupNote(for backup: URL) -> String {
+        backupNotesCache[backup.lastPathComponent] ?? ""
+    }
+
+    /// 写入/更新备注；传空串（或全空白）等于清除该条备注。
+    static func setBackupNote(_ note: String, for backup: URL) {
+        let key = backup.lastPathComponent
+        let trimmed = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { backupNotesCache.removeValue(forKey: key) }
+        else { backupNotesCache[key] = trimmed }
+        persistBackupNotes()
+    }
+
+    /// 备份被删除后清掉对应备注条目。
+    private static func forgetBackupNote(for backup: URL) {
+        backupNotesCache.removeValue(forKey: backup.lastPathComponent)
+        persistBackupNotes()
+    }
+
+    private static func persistBackupNotes() {
+        do {
+            let dir = backupNotesURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o755])
+            let data = try PropertyListSerialization.data(fromPropertyList: backupNotesCache, format: .binary, options: 0)
+            try data.write(to: backupNotesURL, options: .atomic)
+        } catch {
+            // 备注落盘失败不影响备份/恢复主流程，下次编辑再写。
+        }
     }
 
     /// The whole backed-up tree, validated as a dictionary; apply it with LHUserDefaults.update { _ in tree }.
