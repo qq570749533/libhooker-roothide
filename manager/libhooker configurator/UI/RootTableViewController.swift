@@ -976,8 +976,8 @@ extension RootTableViewController {
         let menu = LHAlertController(title: String(localizationKey: "Restore Backup"),
                                      message: subtitle,
                                      preferredStyle: .actionSheet)
-        menu.addAction(LHAlertAction(title: String(localizationKey: "Rename or Note"), style: .default) { [weak self, weak menu, weak sheet] _ in
-            self?.editBackupNote(backup, menu: menu, from: sheet)
+        menu.addAction(LHAlertAction(title: String(localizationKey: "Rename or Note"), style: .default) { [weak self, weak sheet] _ in
+            self?.editBackupNote(backup, from: sheet)
         })
         menu.addAction(LHAlertAction(title: String(localizationKey: "Delete Backup"), style: .destructive) { [weak self, weak sheet] _ in
             self?.confirmDeleteBackup(backup, title: subtitle, from: sheet)
@@ -986,8 +986,8 @@ extension RootTableViewController {
         sheet?.present(menu, animated: true)
     }
 
-    /// 编辑/清除备份备注；保存后刷新备份列表。
-    private func editBackupNote(_ backup: URL, menu: LHAlertController?, from sheet: LHAlertController?) {
+    /// 编辑/清除备份备注；保存后刷新备份列表。输入框由主控制器直接呈现（菜单回调时菜单已退场，不能由它 present）。
+    private func editBackupNote(_ backup: URL, from sheet: LHAlertController?) {
         let existing = LHConfigMigration.backupNote(for: backup)
         let alert = UIAlertController(title: String(localizationKey: "Rename or Note"),
                                       message: String(localizationKey: "Set a note for this backup (leave blank to clear)."),
@@ -997,16 +997,15 @@ extension RootTableViewController {
             field.placeholder = String(localizationKey: "Note")
         }
         alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self, weak menu, weak sheet] _ in
+        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self, weak sheet] _ in
             guard let self = self else { return }
             let newValue = alert.textFields?.first?.text ?? ""
             LHConfigMigration.setBackupNote(newValue, for: backup)
             alert.dismiss(animated: false)
-            menu?.dismiss(animated: false)
             sheet?.dismiss(animated: false)
             self.showBackups(from: nil)
         })
-        menu?.present(alert, animated: true)
+        self.present(alert, animated: true)
     }
 
     /// 长按备份条目：确认后删除这一份备份，再刷新备份列表；删除失败保留列表并给出提示。
