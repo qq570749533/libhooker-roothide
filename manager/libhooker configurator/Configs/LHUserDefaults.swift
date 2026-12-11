@@ -673,7 +673,7 @@ final class LHUserDefaults {
         do {
             var tree = snapshot.values
             if let raw = snapshot.raw, let parsed = Self.parse(raw) { tree = parsed }
-            tree["configuratorNotes"] = ConfigViewController.persistedNotes
+            tree["configuratorNotes"] = LHConfigMigration.pluginNotes
             let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .binary, options: 0)
             try LHConfigMigration.backup(data, of: url)
         } catch {

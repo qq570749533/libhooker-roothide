@@ -179,16 +179,6 @@ class ConfigViewController: UITableViewController {
         }
     }
 
-    /// 插件行上下留白略加大：两行（备注/描述）给 60pt，单行给 46pt，分隔线与文字、相邻条目间距更宽松。
-    override func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
-        guard indexPath.section == 2 else { return UITableView.automaticDimension }
-        let tweak = visibleTweaks[indexPath.row]
-        let hasNote = !(Self.notesCache[Self.noteKey(for: tweak)] ?? "").isEmpty
-        let desc = Self.packageDescription(forDylibName: tweak.name)
-        let hasDesc = desc != nil && !desc!.isEmpty
-        return (hasNote || hasDesc) ? 60 : 46
-    }
-
     override func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
         cell.isUserInteractionEnabled = isInteractive
         cell.contentView.alpha = isInteractive ? 1 : 0.5
@@ -443,20 +433,26 @@ class ConfigViewController: UITableViewController {
         cell.textLabel?.textColor = ThemeManager.labelColour
         cell.control.lhSetOn(tweak.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
-        // 副标题：优先显示人工备注（13pt）；无备注则显示插件包描述（12pt 灰色小字），两者皆空则清空。
+        // 副标题：备注在前，后接「: "描述"」；无备注则只显示描述。备注 13pt，描述 12pt（小一号），同灰色；允许两行。
         let note = Self.notesCache[Self.noteKey(for: tweak)] ?? ""
-        let detail: String?
+        let rawDesc = Self.packageDescription(forDylibName: tweak.name) ?? ""
+        let desc = rawDesc.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "\n", with: " ")
+        let subtitle = NSMutableAttributedString()
+        let subtitleColor = UIColor.lhSecondaryLabel
         if !note.isEmpty {
-            detail = note
-            cell.detailTextLabel?.font = LH.Font.subtitle
-        } else if let desc = Self.packageDescription(forDylibName: tweak.name), !desc.isEmpty {
-            detail = desc
-            cell.detailTextLabel?.font = LH.Font.caption
-        } else {
-            detail = nil
+            subtitle.append(NSAttributedString(string: note,
+                                               attributes: [.font: LH.Font.subtitle, .foregroundColor: subtitleColor]))
+            if !desc.isEmpty {
+                subtitle.append(NSAttributedString(string: ": \"\(desc)\"",
+                                                   attributes: [.font: LH.Font.caption, .foregroundColor: subtitleColor]))
+            }
+        } else if !desc.isEmpty {
+            subtitle.append(NSAttributedString(string: desc,
+                                               attributes: [.font: LH.Font.caption, .foregroundColor: subtitleColor]))
         }
-        cell.detailTextLabel?.text = detail
-        cell.detailTextLabel?.textColor = .lhSecondaryLabel
+        cell.detailTextLabel?.attributedText = subtitle.length > 0 ? subtitle : nil
+        cell.detailTextLabel?.numberOfLines = 2
         cell.saveFunc = { [weak self] state in
             guard let self = self, self.isInteractive,
                   let index = self.tweaksList.firstIndex(where: { $0.name == tweak.name }) else { return }
@@ -472,11 +468,8 @@ class ConfigViewController: UITableViewController {
 
     // MARK: - 备注与包映射（跨进程配置页共享，独立 plist 持久化）
 
-    /// 备注独立偏好文件，不写入 libhooker 引擎主偏好。
-    private static let notesURL: URL = {
-        let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.notes.plist")
-        return URL(fileURLWithPath: path)
-    }()
+    /// 备注独立偏好文件，不写入 libhooker 引擎主偏好；路径与 Migration 共用同一文件。
+    private static let notesURL = LHConfigMigration.pluginNotesURL
     private static var notesCache: [String: String] = {
         (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
     }()
@@ -584,13 +577,9 @@ class ConfigViewController: UITableViewController {
         }
     }
 
-    /// 当前全部插件备注（供备份本体快照写入）。
-    static var persistedNotes: [String: String] { notesCache }
-
-    /// 从备份快照还原备注：覆盖内存缓存并落盘；空快照清空全部备注。
-    static func restorePersistedNotes(_ notes: [String: Any]?) {
-        notesCache = notes as? [String: String] ?? [:]
-        persistNotes()
+    /// 从备份快照还原备注：覆盖内存缓存（落盘由 Migration.writePluginNotes 完成）；空快照清空全部备注。
+    static func restorePersistedNotes(_ notes: [String: String]) {
+        notesCache = notes
     }
 
     /// 重置配置时一并清空全部插件备注：内存缓存与独立 plist 同时清除。

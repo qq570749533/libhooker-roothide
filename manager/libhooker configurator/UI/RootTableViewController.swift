@@ -956,7 +956,9 @@ extension RootTableViewController {
                     var loaded = try LHConfigMigration.readBackup(backup)
                     // 备份快照里的插件备注先取出还原，再从主偏好树剥离，不写回引擎配置。
                     let savedNotes = loaded.removeValue(forKey: "configuratorNotes")
-                    ConfigViewController.restorePersistedNotes(savedNotes as? [String: Any])
+                    let notesDict = savedNotes as? [String: String] ?? [:]
+                    LHConfigMigration.writePluginNotes(notesDict)
+                    ConfigViewController.restorePersistedNotes(notesDict)
                     tree = loaded
                 } catch {
                     self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
@@ -1370,7 +1372,7 @@ enum LH {
         static var rowTitle: UIFont { LHFont.body() }
         static var tileTitle: UIFont { LHFont.scaled(15, .semibold, style: .subheadline) }
         static var subtitle: UIFont { LHFont.scaled(13, .regular, style: .footnote) }
-        static var caption: UIFont { LHFont.scaled(12, .regular, style: .caption1) }
+        static var caption: UIFont { LHFont.scaled(12, .regular, style: .footnote) }
         static var chip: UIFont { LHFont.scaled(12, .semibold, style: .caption1) }
         static var emptyTitle: UIFont { LHFont.scaled(17, .semibold, style: .headline) }
     }

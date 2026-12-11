@@ -301,6 +301,30 @@ enum LHConfigMigration {
         return removed
     }
 
+    // MARK: Plugin notes (separate plist; read/written at the file layer so the backup snapshot does not
+    // depend on the UI controller's in-memory cache)
+
+    static let pluginNotesURL: URL = URL(fileURLWithPath:
+        LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.notes.plist"))
+
+    /// 当前落盘的全部插件备注（备份快照取用）。
+    static var pluginNotes: [String: String] {
+        (try? NSDictionary(contentsOf: pluginNotesURL) as? [String: String]) ?? [:]
+    }
+
+    /// 覆盖写回插件备注 plist（恢复备份快照时调用）。
+    static func writePluginNotes(_ notes: [String: String]) {
+        do {
+            let dir = pluginNotesURL.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o755])
+            let data = try PropertyListSerialization.data(fromPropertyList: notes, format: .binary, options: 0)
+            try data.write(to: pluginNotesURL, options: .atomic)
+        } catch {
+            // 备注落盘失败不阻断主流程，下次编辑再写。
+        }
+    }
+
     // MARK: Backup notes (separate plist; never written into a backup that would restore over the config)
 
     /// 备注独立偏好文件：备份文件名 → 备注字符串。不写入引擎主偏好，也不进备份本体（恢复不会带回备注）。
