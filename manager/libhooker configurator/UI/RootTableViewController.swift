@@ -986,26 +986,24 @@ extension RootTableViewController {
         sheet?.present(menu, animated: true)
     }
 
-    /// 编辑/清除备份备注；保存后刷新备份列表。输入框由主控制器直接呈现（菜单回调时菜单已退场，不能由它 present）。
+    /// 编辑/清除备份备注；保存后刷新备份列表。弹窗与删除框同走 sheet 呈现，输入框内嵌在自研卡片里。
     private func editBackupNote(_ backup: URL, from sheet: LHAlertController?) {
         let existing = LHConfigMigration.backupNote(for: backup)
-        let alert = UIAlertController(title: String(localizationKey: "Rename or Note"),
+        let alert = LHAlertController(title: String(localizationKey: "Rename or Note"),
                                       message: String(localizationKey: "Set a note for this backup (leave blank to clear)."),
                                       preferredStyle: .alert)
         alert.addTextField { field in
             field.text = existing
             field.placeholder = String(localizationKey: "Note")
         }
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self, weak sheet] _ in
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
+        alert.addAction(LHAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self, weak sheet] _ in
             guard let self = self else { return }
-            let newValue = alert.textFields?.first?.text ?? ""
-            LHConfigMigration.setBackupNote(newValue, for: backup)
-            alert.dismiss(animated: false)
+            LHConfigMigration.setBackupNote(alert.text, for: backup)
             sheet?.dismiss(animated: false)
             self.showBackups(from: nil)
         })
-        self.present(alert, animated: true)
+        sheet?.present(alert, animated: true)
     }
 
     /// 长按备份条目：确认后删除这一份备份，再刷新备份列表；删除失败保留列表并给出提示。
@@ -2251,6 +2249,9 @@ final class LHAlertController: UIViewController {
     private var contentHeight: NSLayoutConstraint?
     private var contentSizeObservation: NSKeyValueObservation?
 
+    /// 可选内嵌输入框（备份备注/改名）；未调用 addTextField 时为 nil。
+    private var alertTextField: UITextField?
+
     init(title: String?, message: String?, preferredStyle: Style) {
         titleText = title
         messageText = message
@@ -2264,6 +2265,16 @@ final class LHAlertController: UIViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     func addAction(_ action: LHAlertAction) { actions.append(action) }
+
+    /// 挂一个内嵌输入框，配置闭包内可设置占位符/初始值等；未调用则无输入框。
+    func addTextField(_ configure: (UITextField) -> Void) {
+        let field = UITextField()
+        configure(field)
+        alertTextField = field
+    }
+
+    /// 读取当前输入框文本；无输入框时返回空串。
+    var text: String { alertTextField?.text ?? "" }
 
     private static var cardColor: UIColor {
         if #available(iOS 13.0, *) { return .secondarySystemGroupedBackground }
@@ -2404,6 +2415,24 @@ final class LHAlertController: UIViewController {
             }
             below = table.bottomAnchor
             gap = 4
+        }
+
+        // 内嵌输入框：放在文字/表格与按钮之间，填色圆角长条。
+        if let field = alertTextField {
+            field.translatesAutoresizingMaskIntoConstraints = false
+            field.borderStyle = .roundedRect
+            field.font = LHFont.scaled(16, .regular)
+            field.autocorrectionType = .no
+            field.returnKeyType = .done
+            card.addSubview(field)
+            NSLayoutConstraint.activate([
+                field.topAnchor.constraint(equalTo: below, constant: gap),
+                field.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 20),
+                field.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -20),
+                field.heightAnchor.constraint(equalToConstant: 44)
+            ])
+            below = field.bottomAnchor
+            gap = 12
         }
 
         let fitHeight = scroll.heightAnchor.constraint(equalTo: content.heightAnchor)
