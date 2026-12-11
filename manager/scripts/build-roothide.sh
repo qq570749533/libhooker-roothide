@@ -27,7 +27,7 @@ xcodebuild -project "$root/libhooker configurator.xcodeproj" \
     -scheme 'libhooker configurator' -configuration Release \
     -sdk "$sdk" -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64e VALID_ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
+    IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 VALID_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
     PRODUCT_BUNDLE_IDENTIFIER=org.coolstar.libhooker-configurator \
     ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LHC_ROOTHIDE' \

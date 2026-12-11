@@ -70,7 +70,7 @@ assert "func update(_ transform:" in store and "maxConfigurationBytes" in store
 assert "static let maxConfigurationBytes = 4 * 1024 * 1024" in store
 engine = (ROOT.parent / "injector/injector.c").read_text(encoding="utf-8")
 assert "#define MAX_CONFIGURATION_BYTES (4 * 1024 * 1024)" in engine, "Configurator size limit must match the engine"
-assert plistlib.loads((APP / "Info.plist").read_bytes())["UIRequiredDeviceCapabilities"] == ["arm64e"]
+assert plistlib.loads((APP / "Info.plist").read_bytes())["UIRequiredDeviceCapabilities"] == ["arm64"]
 launch = read(APP / "AppDelegate.swift")
 assert '"tweaksEnabled": true' in launch and '"webProcessTweaks": true' in launch
 assert ".synchronize()" not in launch
@@ -135,7 +135,7 @@ assert "code = posix_spawnattr_set_persona_np(" in bridge and "if (!code) code =
     and "if (!code) code = posix_spawnattr_set_persona_gid_np(" in bridge, "persona SPI results must be checked"
 
 build = read(ROOT / "scripts/build-roothide.sh")
-for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64e", "Architecture: iphoneos-arm64e",
+for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "Architecture: iphoneos-arm64e",
                  "roothide, org.coolstar.libhooker (>= 1.6.9-36)", "-lroothide",
                  "LHC_ROOTHIDE", "IsTweakManager", "--root-owner-group",
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"',

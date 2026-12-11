@@ -48,11 +48,11 @@ with tempfile.TemporaryDirectory(prefix='verify-configurator-',dir='worker') as 
     assert info['CFBundleExecutable']=='libhooker'
     assert info['CFBundleIdentifier']=='org.coolstar.libhooker-configurator'
     assert info['MinimumOSVersion']=='15.0'
-    assert info['UIRequiredDeviceCapabilities']==['arm64e']
+    assert info['UIRequiredDeviceCapabilities']==['arm64']
     assert (app/'zh-Hans.lproj/Localizable.strings').is_file()
     binary=app/info['CFBundleExecutable']
     architectures=subprocess.check_output(['xcrun','lipo','-archs',str(binary)],text=True).split()
-    assert architectures==['arm64e'],architectures
+    assert architectures==['arm64'],architectures
     commands=subprocess.check_output(['xcrun','dyld_info','-load_commands',str(binary)],text=True)
     assert re.findall(r'min-OS:\s+(\S+)',commands)==['15.0']
     dependencies=subprocess.check_output(['xcrun','dyld_info','-linked_dylibs',str(binary)],text=True)
