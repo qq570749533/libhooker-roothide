@@ -488,6 +488,8 @@ class ConfigViewController: UITableViewController {
     private static var packageById: [String: Package]?
     /// pid -> 该包安装的 PreferenceBundle 目录（来自 dpkg info/*.list 中含 .bundle 的路径）。
     private static var pidToBundles: [String: [String]]?
+    /// pid -> 源索引（apt lists Packages）里的图标地址；status 漏记 Icon 时回退用。
+    private static var sourceIconById: [String: String]?
 
     private static func loadPackageById() -> [String: Package] {
         if let cached = packageById { return cached }
@@ -559,6 +561,34 @@ class ConfigViewController: UITableViewController {
         }
         baseNameToPackage = map
         pidToBundles = bundles
+        return map
+    }
+
+    /// 扫描本地源索引缓存（apt lists 下的 Packages），建 pid -> 图标地址字典。
+    /// dpkg status 常漏记 Icon，而源索引里仍保留；两处合并后再走本地文件/远程下载。
+    private static func loadSourceIcons() -> [String: String] {
+        if let cached = sourceIconById { return cached }
+        var map: [String: String] = [:]
+        let fm = FileManager.default
+        let dirs = [
+            PackageListManager.shared.dpkgDir().appendingPathComponent("lists").path,
+            LHPaths.jailbreak("/var/lib/apt/lists")
+        ]
+        for dir in dirs {
+            guard let files = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for name in files {
+                let path = (dir as NSString).appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { continue }
+                guard let dict = try? ControlFileParser.dictionary(controlData: data, isReleaseFile: false) else { continue }
+                guard let pid = dict["package"], !pid.isEmpty,
+                      let icon = dict["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !icon.isEmpty else { continue }
+                if map[pid] == nil { map[pid] = icon }
+            }
+        }
+        sourceIconById = map
         return map
     }
 
@@ -695,7 +725,10 @@ class ConfigViewController: UITableViewController {
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         let pid = loadPackageMap()[base]
         let pkg = pid.flatMap { loadPackageById()[$0] }
-        let raw = pkg?.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        // status 优先；status 漏记 Icon 时回退本地源索引（apt lists Packages）。
+        let statusRaw = pkg?.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sourceRaw: String? = pid.flatMap { Self.loadSourceIcons()[$0] }
+        let raw = (statusRaw?.isEmpty == false) ? statusRaw : sourceRaw
 
         // 0. 本地 bundle 内嵌图标优先（control Icon 缺失或远程不可达时离线兜底）。
         if let bundleIcon = loadBundleIcon(base: base, pid: pid) {
@@ -718,7 +751,7 @@ class ConfigViewController: UITableViewController {
             apply(icon)
             return nil
         }
-        guard let url = URL(string: raw), url.scheme == "http" || url.scheme == "https" else {
+        guard let url = URL(string: raw), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
             failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
         }
         let task = Self.iconSession.dataTask(with: url) { data, _, error in
