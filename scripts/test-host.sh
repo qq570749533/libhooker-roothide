@@ -35,8 +35,12 @@ if python3 -c 'import unicorn' >/dev/null 2>&1; then
 else
     printf 'SKIP optional ARM64 writer emulation: install Unicorn 2.1.2 to run tests/legacy-writer.py\n'
 fi
-xcrun clang "${common[@]}" tests/hook-resources.c -o worker/host-tests/hook-resources
-worker/host-tests/hook-resources
+if [ "$HOST_ARCH" = "arm64" ]; then
+    xcrun clang "${common[@]}" tests/hook-resources.c -o worker/host-tests/hook-resources
+    worker/host-tests/hook-resources
+else
+    printf 'SKIP hook-resources host test on non-arm64 host (%s): hook-transaction.c uses ARM_THREAD_STATE64 types unavailable in this SDK\n' "$HOST_ARCH"
+fi
 xcrun clang "${common[@]}" tests/header-relay-mask.c -o worker/host-tests/header-relay-mask
 worker/host-tests/header-relay-mask
 xcrun clang "${common[@]}" tests/symbol-cache.c libhooker/dyld/macho-symbols.c \
