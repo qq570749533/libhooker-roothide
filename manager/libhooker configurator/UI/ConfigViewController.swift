@@ -471,7 +471,7 @@ class ConfigViewController: UITableViewController {
         if !detail.isEmpty { entry["detail"] = detail }
         iconDebug[key] = entry
         var snapshot = iconDebug
-        snapshot["__build"] = ["detail": "1.6.0-split-src"]
+        snapshot["__build"] = ["detail": "1.6.0-ats-lists"]
         for (label, info) in sourceScan { snapshot["__src-\(label)"] = ["detail": info] }
         DispatchQueue.global().async {
             do {
@@ -492,6 +492,8 @@ class ConfigViewController: UITableViewController {
     private static var pidToBundles: [String: [String]]?
     /// pid -> 源索引（apt lists Packages）里的图标地址；status 漏记 Icon 时回退用。
     private static var sourceIconById: [String: String]?
+    /// pid -> 源索引（apt lists Packages）里的 depiction 地址；status 漏存 Sileodepiction 时回退用。
+    private static var sourceDepictionById: [String: String]?
     /// 源索引扫描实况诊断：目录标签 -> exists/files/segments/icons 计数，写进 icondebug.plist。
     private static var sourceScan: [String: String] = [:]
 
@@ -528,10 +530,11 @@ class ConfigViewController: UITableViewController {
     }
 
     /// 扫描本地源索引缓存（apt lists 下的 Packages），建 pid -> 图标地址字典。
-    /// dpkg status 常漏记 Icon，而源索引里仍保留；两处合并后再走本地文件/远程下载。
+    /// dpkg status 常漏记 Icon / Sileodepiction，而源索引里仍保留；两处合并后再走本地文件/远程下载。
     private static func loadSourceIcons() -> [String: String] {
         if let cached = sourceIconById { return cached }
         var map: [String: String] = [:]
+        var depMap: [String: String] = [:]
         let fm = FileManager.default
         let dpkgLists = PackageListManager.shared.dpkgDir().appendingPathComponent("lists").path
         let dirs: [(String, String)] = [
@@ -545,7 +548,7 @@ class ConfigViewController: UITableViewController {
                 sourceScan[label] = "exists=\(exists ? 1 : 0) files=0"
                 continue
             }
-            var pkgFiles = 0, segments = 0, icons = 0
+            var pkgFiles = 0, segments = 0, icons = 0, deps = 0
             for name in files {
                 guard name.localizedCaseInsensitiveContains("Packages") else { continue }
                 let path = (dir as NSString).appendingPathComponent(name)
@@ -555,15 +558,19 @@ class ConfigViewController: UITableViewController {
                 pkgFiles += 1
                 for section in splitSections(data) {
                     segments += 1
-                    guard let pid = section["package"], !pid.isEmpty,
-                          let icon = section["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                          !icon.isEmpty else { continue }
-                    if map[pid] == nil { map[pid] = icon; icons += 1 }
+                    guard let pid = section["package"], !pid.isEmpty else { continue }
+                    if let icon = section["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !icon.isEmpty, map[pid] == nil { map[pid] = icon; icons += 1 }
+                    if let dep = (section["sileodepiction"] ?? section["depiction"])?
+                        .trimmingCharacters(in: .whitespacesAndNewlines), !dep.isEmpty, depMap[pid] == nil {
+                        depMap[pid] = dep; deps += 1
+                    }
                 }
             }
-            sourceScan[label] = "exists=1 files=\(pkgFiles) segments=\(segments) icons=\(icons)"
+            sourceScan[label] = "exists=1 files=\(pkgFiles) segments=\(segments) icons=\(icons) depictions=\(deps)"
         }
         sourceIconById = map
+        sourceDepictionById = depMap
         return map
     }
 
@@ -834,28 +841,38 @@ class ConfigViewController: UITableViewController {
 
     /// depiction 兜底：拉取 Sileodepiction/Depiction 的 js.json，正则提取 headerImage/icon 图标地址，再走远程下载。
     private static func loadDepictionIcon(pid: String, base: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
-        guard let pkg = loadPackageById()[pid] else {
-            Self.logIcon(base, "no-icon", pid); apply(nil); return nil
-        }
-        let dep = (pkg.rawControl["sileodepiction"] ?? pkg.rawControl["depiction"])?
+        // 先扫 lists 源索引，供 status 漏存 Sileodepiction 时回退。
+        _ = Self.loadSourceIcons()
+        let pkg = loadPackageById()[pid]
+        var dep = (pkg?.rawControl["sileodepiction"] ?? pkg?.rawControl["depiction"])?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var depSource = "status"
+        if dep.isEmpty {
+            dep = sourceDepictionById?[pid] ?? ""
+            depSource = "lists"
+        }
+        guard !dep.isEmpty else {
+            Self.logIcon(base, "no-icon", "\(pid) 无 depiction 字段")
+            apply(nil); return nil
+        }
         guard let depURL = URL(string: dep), let scheme = depURL.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
-            Self.logIcon(base, "no-icon", pid); apply(nil); return nil
+            Self.logIcon(base, "no-icon", "\(pid) dep=\(dep) 非 http/https")
+            apply(nil); return nil
         }
         let task = Self.iconSession.dataTask(with: depURL) { data, _, error in
             DispatchQueue.main.async {
                 if let error = error {
                     if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
-                    Self.logIcon(base, "depiction-fail", "code=\((error as NSError).code)")
+                    Self.logIcon(base, "depiction-fail", "code=\((error as NSError).code) dep=\(dep) src=\(depSource)")
                     apply(nil); return
                 }
                 guard let data = data, let text = String(data: data, encoding: .utf8) else {
-                    Self.logIcon(base, "depiction-fail", "bytes=\(data?.count ?? 0)")
+                    Self.logIcon(base, "depiction-fail", "bytes=\(data?.count ?? 0) dep=\(dep) src=\(depSource)")
                     apply(nil); return
                 }
                 guard let imageURL = Self.depictionImageURL(in: text) else {
-                    Self.logIcon(base, "depiction-noimage", dep)
+                    Self.logIcon(base, "depiction-noimage", "dep=\(dep) src=\(depSource)")
                     apply(nil); return
                 }
                 Self.downloadRemoteIcon(url: imageURL, base: base, pid: pid, apply: apply)
