@@ -667,15 +667,24 @@ final class LHUserDefaults {
         }
     }
 
-    /// Under the lock: snapshot the just-read tree, with the current plugin notes merged in under a
-    /// key the engine ignores, so a later restore brings the notes back. A failure aborts the save.
+    /// Under the lock: back up the just-read content. A readable tree gets the current plugin notes
+    /// merged in under a key the engine ignores, so a later restore brings the notes back; unparsable
+    /// bytes (a corrupt plist, an unreadable link target) are kept byte-for-byte, like the engine sees
+    /// them. A failure aborts the save.
     private func backUp(_ snapshot: Snapshot, of url: URL) throws {
         do {
-            var tree = snapshot.values
-            if let raw = snapshot.raw, let parsed = Self.parse(raw) { tree = parsed }
-            tree["configuratorNotes"] = LHConfigMigration.pluginNotes
-            let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .binary, options: 0)
-            try LHConfigMigration.backup(data, of: url)
+            if let raw = snapshot.raw {
+                if let parsed = Self.parse(raw) {
+                    var tree = parsed
+                    tree["configuratorNotes"] = LHConfigMigration.pluginNotes
+                    let data = try PropertyListSerialization.data(fromPropertyList: tree, format: .binary, options: 0)
+                    try LHConfigMigration.backup(data, of: url)
+                } else {
+                    try LHConfigMigration.backup(raw, of: url)
+                }
+            } else {
+                try LHConfigMigration.backup(url, fileManager: fileManager, prune: false)
+            }
         } catch {
             let underlying = error as NSError
             throw NSError(domain: underlying.domain, code: underlying.code, userInfo: [

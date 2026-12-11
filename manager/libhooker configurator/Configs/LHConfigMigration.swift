@@ -309,7 +309,7 @@ enum LHConfigMigration {
 
     /// 当前落盘的全部插件备注（备份快照取用）。
     static var pluginNotes: [String: String] {
-        (try? NSDictionary(contentsOf: pluginNotesURL) as? [String: String]) ?? [:]
+        (NSDictionary(contentsOf: pluginNotesURL) as? [String: String]) ?? [:]
     }
 
     /// 覆盖写回插件备注 plist（恢复备份快照时调用）。
@@ -334,7 +334,7 @@ enum LHConfigMigration {
     }()
 
     private static var backupNotesCache: [String: String] = {
-        (try? NSDictionary(contentsOf: backupNotesURL) as? [String: String]) ?? [:]
+        (NSDictionary(contentsOf: backupNotesURL) as? [String: String]) ?? [:]
     }()
 
     /// 备份条目备注；无备注返回空串。
