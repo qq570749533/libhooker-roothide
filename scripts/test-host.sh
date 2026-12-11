@@ -11,9 +11,14 @@ xcrun clang "${common[@]}" -c libhooker/mem/shadowMem.c -o worker/host-tests/sha
 xcrun clang++ -std=c++11 "${common[@]}" tests/shadow-memory.cpp libhooker/mem/shadowMem.cpp \
     worker/host-tests/shadow-memory-c.o -o worker/host-tests/shadow-memory
 worker/host-tests/shadow-memory
-xcrun clang "${common[@]}" tests/thread-safety.c libhooker/mem/threadSafety.c \
-    -o worker/host-tests/thread-safety
-worker/host-tests/thread-safety
+HOST_ARCH="$(uname -m)"
+if [ "$HOST_ARCH" = "arm64" ]; then
+    xcrun clang "${common[@]}" tests/thread-safety.c libhooker/mem/threadSafety.c \
+        -o worker/host-tests/thread-safety
+    worker/host-tests/thread-safety
+else
+    printf 'SKIP thread-safety host test on non-arm64 host (%s): ARM_THREAD_STATE64 types are unavailable in this SDK\n' "$HOST_ARCH"
+fi
 xcrun clang "${common[@]}" tests/memory-backend.c -o worker/host-tests/memory-backend
 worker/host-tests/memory-backend
 for mode in legacy partial-patch partial-protect unavailable legacy-retry legacy-unavailable legacy-pinned; do
