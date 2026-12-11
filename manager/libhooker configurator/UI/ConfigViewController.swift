@@ -470,7 +470,9 @@ class ConfigViewController: UITableViewController {
         entry["status"] = status
         if !detail.isEmpty { entry["detail"] = detail }
         iconDebug[key] = entry
-        let snapshot = iconDebug
+        var snapshot = iconDebug
+        snapshot["__build"] = ["detail": "1.6.0-split-src"]
+        for (label, info) in sourceScan { snapshot["__src-\(label)"] = ["detail": info] }
         DispatchQueue.global().async {
             do {
                 let dir = Self.iconDebugURL.deletingLastPathComponent()
@@ -490,12 +492,79 @@ class ConfigViewController: UITableViewController {
     private static var pidToBundles: [String: [String]]?
     /// pid -> 源索引（apt lists Packages）里的图标地址；status 漏记 Icon 时回退用。
     private static var sourceIconById: [String: String]?
+    /// 源索引扫描实况诊断：目录标签 -> exists/files/segments/icons 计数，写进 icondebug.plist。
+    private static var sourceScan: [String: String] = [:]
 
     private static func loadPackageById() -> [String: Package] {
         if let cached = packageById { return cached }
         let list = PackageListManager.shared.packagesList()
         packageById = list
         return list
+    }
+
+    /// 按空行切分多段 control 数据（兼容 \r\n 行尾），逐段交 Parser；与 status 解析同一套分段规则。
+    /// 单个 Packages 文件内含数百个连续包段，整文件喂单段 Parser 会在首个空行抛错被静默跳过。
+    private static func splitSections(_ data: Data) -> [[String: String]] {
+        guard !data.isEmpty else { return [] }
+        let nl = "\n".data(using: .utf8)!
+        var separator = "\n\n".data(using: .utf8)!
+        if let firstNL = data.range(of: nl)?.lowerBound,
+           firstNL > data.startIndex,
+           data[data.index(before: firstNL)] == 13 {
+            separator = "\r\n\r\n".data(using: .utf8)!
+        }
+        var out: [[String: String]] = []
+        var index = data.startIndex
+        while index < data.endIndex {
+            let range = data.range(of: separator, options: [], in: index..<data.endIndex)
+            let newIndex = range?.lowerBound ?? data.endIndex
+            let section = data.subdata(in: index..<newIndex)
+            index = range != nil ? newIndex + separator.count : data.endIndex
+            guard let dict = try? ControlFileParser.dictionary(controlData: section, isReleaseFile: false),
+                  !dict.isEmpty else { continue }
+            out.append(dict)
+        }
+        return out
+    }
+
+    /// 扫描本地源索引缓存（apt lists 下的 Packages），建 pid -> 图标地址字典。
+    /// dpkg status 常漏记 Icon，而源索引里仍保留；两处合并后再走本地文件/远程下载。
+    private static func loadSourceIcons() -> [String: String] {
+        if let cached = sourceIconById { return cached }
+        var map: [String: String] = [:]
+        let fm = FileManager.default
+        let dpkgLists = PackageListManager.shared.dpkgDir().appendingPathComponent("lists").path
+        let dirs: [(String, String)] = [
+            ("dpkg-lists", dpkgLists),
+            ("jb-apt", LHPaths.jailbreak("/var/lib/apt/lists")),
+            ("jb-apt-alt", LHPaths.jailbreak("/Library/apt/lists"))
+        ]
+        for (label, dir) in dirs {
+            let exists = fm.fileExists(atPath: dir)
+            guard exists, let files = try? fm.contentsOfDirectory(atPath: dir) else {
+                sourceScan[label] = "exists=\(exists ? 1 : 0) files=0"
+                continue
+            }
+            var pkgFiles = 0, segments = 0, icons = 0
+            for name in files {
+                guard name.localizedCaseInsensitiveContains("Packages") else { continue }
+                let path = (dir as NSString).appendingPathComponent(name)
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { continue }
+                pkgFiles += 1
+                for section in splitSections(data) {
+                    segments += 1
+                    guard let pid = section["package"], !pid.isEmpty,
+                          let icon = section["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !icon.isEmpty else { continue }
+                    if map[pid] == nil { map[pid] = icon; icons += 1 }
+                }
+            }
+            sourceScan[label] = "exists=1 files=\(pkgFiles) segments=\(segments) icons=\(icons)"
+        }
+        sourceIconById = map
+        return map
     }
 
     /// 展示标题解析：优先 control 包名（中文包名保留中文），取不到再用 dylib 基名。
@@ -561,34 +630,6 @@ class ConfigViewController: UITableViewController {
         }
         baseNameToPackage = map
         pidToBundles = bundles
-        return map
-    }
-
-    /// 扫描本地源索引缓存（apt lists 下的 Packages），建 pid -> 图标地址字典。
-    /// dpkg status 常漏记 Icon，而源索引里仍保留；两处合并后再走本地文件/远程下载。
-    private static func loadSourceIcons() -> [String: String] {
-        if let cached = sourceIconById { return cached }
-        var map: [String: String] = [:]
-        let fm = FileManager.default
-        let dirs = [
-            PackageListManager.shared.dpkgDir().appendingPathComponent("lists").path,
-            LHPaths.jailbreak("/var/lib/apt/lists")
-        ]
-        for dir in dirs {
-            guard let files = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-            for name in files {
-                let path = (dir as NSString).appendingPathComponent(name)
-                var isDir: ObjCBool = false
-                guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { continue }
-                guard let dict = try? ControlFileParser.dictionary(controlData: data, isReleaseFile: false) else { continue }
-                guard let pid = dict["package"], !pid.isEmpty,
-                      let icon = dict["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !icon.isEmpty else { continue }
-                if map[pid] == nil { map[pid] = icon }
-            }
-        }
-        sourceIconById = map
         return map
     }
 
