@@ -158,6 +158,7 @@
 "Allowed" = "Allowed";
 "Allowed · Custom" = "Allowed · Custom";
 "Allowlist Mode" = "Allowlist Mode";
+"Allowlist" = "Allowlist";
 "Allowlist Mode On" = "Allowlist Mode On";
 "Allowlist mode only decides which processes libhooker loads tweaks into. It does not hide the jailbreak from detection; use the RootHide blacklist for that." = "Allowlist mode only decides which processes libhooker loads tweaks into. It does not hide the jailbreak from detection; use the RootHide blacklist for that.";
 "Allowlist mode: only allowed processes load tweaks. Helper processes such as WebContent, App extensions and daemons must be allowed separately. Restart the target app or respring SpringBoard to apply changes." = "Allowlist mode: only allowed processes load tweaks. Helper processes such as WebContent, App extensions and daemons must be allowed separately. Restart the target app or respring SpringBoard to apply changes.";
@@ -206,6 +207,7 @@
 /* 1.6.0 mode button, userspace reboot, review fixes */
 "Mode" = "Mode";
 "Denylist Mode" = "Denylist Mode";
+"Denylist" = "Denylist";
 "Web Content" = "Web Content";
 "Could Not Reboot Userspace" = "Could Not Reboot Userspace";
 "Reboot userspace from your jailbreak app instead." = "Reboot userspace from your jailbreak app instead.";

@@ -141,6 +141,7 @@
 "Allowed" = "已允许";
 "Allowed · Custom" = "已允许 · 自选";
 "Allowlist Mode" = "白名单模式";
+"Allowlist" = "白名单";
 "Allowlist Mode On" = "已切换到白名单模式";
 "Allowlist mode only decides which processes libhooker loads tweaks into. It does not hide the jailbreak from detection; use the RootHide blacklist for that." = "白名单模式只决定 libhooker 往哪些进程加载插件，不能防越狱检测；防检测请用 RootHide 黑名单。";
 "Allowlist mode: only allowed processes load tweaks. Helper processes such as WebContent, App extensions and daemons must be allowed separately. Restart the target app or respring SpringBoard to apply changes." = "白名单模式：只有允许的进程加载插件。辅助进程（如 WebContent、App 扩展、守护进程）也要单独允许。重启目标 App 或注销 SpringBoard 后生效。";
@@ -190,6 +191,7 @@
 "Later" = "稍后";
 "Mode" = "模式";
 "Denylist Mode" = "黑名单模式";
+"Denylist" = "黑名单";
 "Web Content" = "网页内容（WebContent）";
 "Could Not Reboot Userspace" = "无法重启用户空间";
 "Reboot userspace from your jailbreak app instead." = "请改用越狱 App 重启用户空间。";
