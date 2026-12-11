@@ -426,8 +426,7 @@ class ConfigViewController: UITableViewController {
         cell.rowIdentifier = tweak.name
         cell.textLabel?.text = tweak.title
         cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
-        cell.iconTask?.cancel()
-        cell.iconTask = Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
+        Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
             guard let cell = cell, cell.rowIdentifier == tweak.name else { return }
             cell.imageView?.image = icon ?? Self.tweakIcon(selected: tweak.state)
         }
@@ -459,29 +458,6 @@ class ConfigViewController: UITableViewController {
         let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.notes.plist")
         return URL(fileURLWithPath: path)
     }()
-    /// 图标诊断日志：记录每行图标取值分支与远程结果，便于真机回传定位。
-    private static let iconDebugURL: URL = {
-        let path = LHPaths.jailbreak("/var/mobile/Library/Preferences/org.coolstar.libhooker.configurator.icondebug.plist")
-        return URL(fileURLWithPath: path)
-    }()
-    private static var iconDebug: [String: [String: String]] = [:]
-    private static func logIcon(_ key: String, _ status: String, _ detail: String) {
-        var entry = iconDebug[key] ?? [:]
-        entry["status"] = status
-        if !detail.isEmpty { entry["detail"] = detail }
-        iconDebug[key] = entry
-        var snapshot = iconDebug
-        snapshot["__build"] = ["detail": "1.6.0-ats-lists"]
-        for (label, info) in sourceScan { snapshot["__src-\(label)"] = ["detail": info] }
-        DispatchQueue.global().async {
-            do {
-                let dir = Self.iconDebugURL.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                let data = try PropertyListSerialization.data(fromPropertyList: snapshot, format: .binary, options: 0)
-                try data.write(to: Self.iconDebugURL, options: .atomic)
-            } catch { /* 诊断落盘失败不影响功能 */ }
-        }
-    }
     private static var notesCache: [String: String] = {
         (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
     }()
@@ -490,88 +466,12 @@ class ConfigViewController: UITableViewController {
     private static var packageById: [String: Package]?
     /// pid -> 该包安装的 PreferenceBundle 目录（来自 dpkg info/*.list 中含 .bundle 的路径）。
     private static var pidToBundles: [String: [String]]?
-    /// pid -> 源索引（apt lists Packages）里的图标地址；status 漏记 Icon 时回退用。
-    private static var sourceIconById: [String: String]?
-    /// pid -> 源索引（apt lists Packages）里的 depiction 地址；status 漏存 Sileodepiction 时回退用。
-    private static var sourceDepictionById: [String: String]?
-    /// 源索引扫描实况诊断：目录标签 -> exists/files/segments/icons 计数，写进 icondebug.plist。
-    private static var sourceScan: [String: String] = [:]
 
     private static func loadPackageById() -> [String: Package] {
         if let cached = packageById { return cached }
         let list = PackageListManager.shared.packagesList()
         packageById = list
         return list
-    }
-
-    /// 按空行切分多段 control 数据（兼容 \r\n 行尾），逐段交 Parser；与 status 解析同一套分段规则。
-    /// 单个 Packages 文件内含数百个连续包段，整文件喂单段 Parser 会在首个空行抛错被静默跳过。
-    private static func splitSections(_ data: Data) -> [[String: String]] {
-        guard !data.isEmpty else { return [] }
-        let nl = "\n".data(using: .utf8)!
-        var separator = "\n\n".data(using: .utf8)!
-        if let firstNL = data.range(of: nl)?.lowerBound,
-           firstNL > data.startIndex,
-           data[data.index(before: firstNL)] == 13 {
-            separator = "\r\n\r\n".data(using: .utf8)!
-        }
-        var out: [[String: String]] = []
-        var index = data.startIndex
-        while index < data.endIndex {
-            let range = data.range(of: separator, options: [], in: index..<data.endIndex)
-            let newIndex = range?.lowerBound ?? data.endIndex
-            let section = data.subdata(in: index..<newIndex)
-            index = range != nil ? newIndex + separator.count : data.endIndex
-            guard let dict = try? ControlFileParser.dictionary(controlData: section, isReleaseFile: false),
-                  !dict.isEmpty else { continue }
-            out.append(dict)
-        }
-        return out
-    }
-
-    /// 扫描本地源索引缓存（apt lists 下的 Packages），建 pid -> 图标地址字典。
-    /// dpkg status 常漏记 Icon / Sileodepiction，而源索引里仍保留；两处合并后再走本地文件/远程下载。
-    private static func loadSourceIcons() -> [String: String] {
-        if let cached = sourceIconById { return cached }
-        var map: [String: String] = [:]
-        var depMap: [String: String] = [:]
-        let fm = FileManager.default
-        let dpkgLists = PackageListManager.shared.dpkgDir().appendingPathComponent("lists").path
-        let dirs: [(String, String)] = [
-            ("dpkg-lists", dpkgLists),
-            ("jb-apt", LHPaths.jailbreak("/var/lib/apt/lists")),
-            ("jb-apt-alt", LHPaths.jailbreak("/Library/apt/lists"))
-        ]
-        for (label, dir) in dirs {
-            let exists = fm.fileExists(atPath: dir)
-            guard exists, let files = try? fm.contentsOfDirectory(atPath: dir) else {
-                sourceScan[label] = "exists=\(exists ? 1 : 0) files=0"
-                continue
-            }
-            var pkgFiles = 0, segments = 0, icons = 0, deps = 0
-            for name in files {
-                guard name.localizedCaseInsensitiveContains("Packages") else { continue }
-                let path = (dir as NSString).appendingPathComponent(name)
-                var isDir: ObjCBool = false
-                guard fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { continue }
-                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { continue }
-                pkgFiles += 1
-                for section in splitSections(data) {
-                    segments += 1
-                    guard let pid = section["package"], !pid.isEmpty else { continue }
-                    if let icon = section["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                       !icon.isEmpty, map[pid] == nil { map[pid] = icon; icons += 1 }
-                    if let dep = (section["sileodepiction"] ?? section["depiction"])?
-                        .trimmingCharacters(in: .whitespacesAndNewlines), !dep.isEmpty, depMap[pid] == nil {
-                        depMap[pid] = dep; deps += 1
-                    }
-                }
-            }
-            sourceScan[label] = "exists=1 files=\(pkgFiles) segments=\(segments) icons=\(icons) depictions=\(deps)"
-        }
-        sourceIconById = map
-        sourceDepictionById = depMap
-        return map
     }
 
     /// 展示标题解析：优先 control 包名（中文包名保留中文），取不到再用 dylib 基名。
@@ -751,152 +651,12 @@ class ConfigViewController: UITableViewController {
         cache.countLimit = 120
         return cache
     }()
-    /// 已确认不可用的图标地址：复用时直接回占位，不再重复读盘或下载。
-    private static var failedIcons = Set<String>()
-
-    /// 图标专用会话：等待连接恢复、允许蜂窝、忽略本地缓存，避免共享会话干扰。
-    private static let iconSession: URLSession = {
-        let cfg = URLSessionConfiguration.ephemeral
-        cfg.waitsForConnectivity = true
-        cfg.allowsCellularAccess = true
-        cfg.timeoutIntervalForRequest = 20
-        cfg.timeoutIntervalForResource = 40
-        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: cfg)
-    }()
-
-    /// 包图标：本地 PreferenceBundle 内嵌图标优先，其次 status 账本 / lists 索引 Icon，
-    /// 再走本地 file 路径，最后 depiction headerImage 联网下载；返回进行中任务（cell 复用时取消）。
-    @discardableResult
-    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
+    /// 包图标：只读本地 PreferenceBundle 内嵌图标；无内嵌则回占位，不联网、不读 control Icon。
+    private static func packageIcon(forDylibName name: String, apply: @escaping (UIImage?) -> Void) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.hasSuffix(".dylib") ? String(trimmed.dropLast(6)) : trimmed
         let pid = loadPackageMap()[base]
-        let pkg = pid.flatMap { loadPackageById()[$0] }
-        // status 优先；status 漏记 Icon 时回退本地源索引（apt lists Packages）。
-        let statusRaw = pkg?.rawControl["icon"]?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceRaw: String? = pid.flatMap { Self.loadSourceIcons()[$0] }
-        let raw = (statusRaw?.isEmpty == false) ? statusRaw : sourceRaw
-
-        // 0. 本地 bundle 内嵌图标优先（control Icon 缺失或远程不可达时离线兜底）。
-        if let bundleIcon = loadBundleIcon(base: base, pid: pid) {
-            Self.logIcon(base, "local-bundle", pid ?? "")
-            apply(bundleIcon)
-            return nil
-        }
-
-        guard let raw = raw, !raw.isEmpty else {
-            // 本地 bundle、status 账本、lists 索引都无图标时，最后尝试 depiction headerImage 联网兜底。
-            if let pid = pid {
-                return Self.loadDepictionIcon(pid: pid, base: base, apply: apply)
-            }
-            Self.logIcon(base, "no-map", "")
-            apply(nil); return nil
-        }
-        if let cached = iconCache.object(forKey: raw as NSString) { apply(cached); return nil }
-        guard !failedIcons.contains(raw) else { apply(nil); return nil }
-
-        if raw.hasPrefix("file://") || raw.hasPrefix("/") {
-            let icon = loadLocalIcon(raw)
-            if icon == nil { failedIcons.insert(raw) }
-            Self.logIcon(base, icon == nil ? "local-file-fail" : "local-file", pid ?? "")
-            apply(icon)
-            return nil
-        }
-        guard let scheme = URL(string: raw)?.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            failedIcons.insert(raw); Self.logIcon(base, "bad-url", raw); apply(nil); return nil
-        }
-        return Self.downloadRemoteIcon(url: raw, base: base, pid: pid ?? "", apply: apply)
-    }
-
-    /// 远程下载图标：命中缓存直接回填，否则起 dataTask 拉取、解码、缩略图入缓存，结果写诊断。
-    @discardableResult
-    private static func downloadRemoteIcon(url: String, base: String, pid: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
-        guard let u = URL(string: url) else { Self.logIcon(base, "bad-url", url); apply(nil); return nil }
-        if let cached = iconCache.object(forKey: u.absoluteString as NSString) { apply(cached); return nil }
-        guard !failedIcons.contains(u.absoluteString) else { apply(nil); return nil }
-        let task = Self.iconSession.dataTask(with: u) { data, _, error in
-            DispatchQueue.main.async {
-                if let error = error {
-                    // 复用导致的取消不算永久失败。
-                    if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
-                    failedIcons.insert(u.absoluteString)
-                    Self.logIcon(base, "remote-fail", "code=\((error as NSError).code) \(error.localizedDescription)")
-                    apply(nil); return
-                }
-                guard let data = data, let image = UIImage(data: data) else {
-                    failedIcons.insert(u.absoluteString)
-                    Self.logIcon(base, "decode-fail", "bytes=\(data?.count ?? 0)")
-                    apply(nil); return
-                }
-                let thumb = Self.thumbnail(image, side: LH.Icon.row)
-                Self.iconCache.setObject(thumb, forKey: u.absoluteString as NSString)
-                Self.logIcon(base, "remote-ok", "bytes=\(data.count)")
-                apply(thumb)
-            }
-        }
-        task.resume()
-        return task
-    }
-
-    /// depiction 兜底：拉取 Sileodepiction/Depiction 的 js.json，正则提取 headerImage/icon 图标地址，再走远程下载。
-    private static func loadDepictionIcon(pid: String, base: String, apply: @escaping (UIImage?) -> Void) -> URLSessionDataTask? {
-        // 先扫 lists 源索引，供 status 漏存 Sileodepiction 时回退。
-        _ = Self.loadSourceIcons()
-        let pkg = loadPackageById()[pid]
-        var dep = (pkg?.rawControl["sileodepiction"] ?? pkg?.rawControl["depiction"])?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var depSource = "status"
-        if dep.isEmpty {
-            dep = sourceDepictionById?[pid] ?? ""
-            depSource = "lists"
-        }
-        guard !dep.isEmpty else {
-            Self.logIcon(base, "no-icon", "\(pid) 无 depiction 字段")
-            apply(nil); return nil
-        }
-        guard let depURL = URL(string: dep), let scheme = depURL.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            Self.logIcon(base, "no-icon", "\(pid) dep=\(dep) 非 http/https")
-            apply(nil); return nil
-        }
-        let task = Self.iconSession.dataTask(with: depURL) { data, _, error in
-            DispatchQueue.main.async {
-                if let error = error {
-                    if (error as NSError).code == NSURLErrorCancelled { apply(nil); return }
-                    Self.logIcon(base, "depiction-fail", "code=\((error as NSError).code) dep=\(dep) src=\(depSource)")
-                    apply(nil); return
-                }
-                guard let data = data, let text = String(data: data, encoding: .utf8) else {
-                    Self.logIcon(base, "depiction-fail", "bytes=\(data?.count ?? 0) dep=\(dep) src=\(depSource)")
-                    apply(nil); return
-                }
-                guard let imageURL = Self.depictionImageURL(in: text) else {
-                    Self.logIcon(base, "depiction-noimage", "dep=\(dep) src=\(depSource)")
-                    apply(nil); return
-                }
-                Self.downloadRemoteIcon(url: imageURL, base: base, pid: pid, apply: apply)
-            }
-        }
-        task.resume()
-        return task
-    }
-
-    /// 从 depiction js.json 文本中提取首个 http/https 图标地址（headerImage > iconURL > icon > image）。
-    /// js.json 多为宽松 JSON（尾逗号等），用字段正则提取而非全量解析，避免解析失败。
-    private static func depictionImageURL(in text: String) -> String? {
-        let keys = ["headerImage", "iconURL", "icon", "image"]
-        for key in keys {
-            guard let regex = try? NSRegularExpression(pattern: "\"\(key)\"\\s*:\\s*\"([^\"]+)\"") else { continue }
-            let range = NSRange(text.startIndex..., in: text)
-            guard let match = regex.firstMatch(in: text, range: range), match.numberOfRanges >= 2,
-                  let r = Range(match.range(at: 1), in: text) else { continue }
-            let url = String(text[r])
-            if let u = URL(string: url), let s = u.scheme?.lowercased(), s == "http" || s == "https" {
-                return url
-            }
-        }
-        return nil
+        apply(loadBundleIcon(base: base, pid: pid))
     }
 
     /// PreferenceBundle 内常见图标文件名（按优先级）。
@@ -907,7 +667,7 @@ class ConfigViewController: UITableViewController {
     ]
 
     /// 读 PreferenceBundle 内嵌图标：优先经包安装清单定位 bundle 目录，再按同名目录兜底。
-    /// 命中读盘并缩略图进缓存（缓存键为文件路径）；未命中返回 nil，交由远程链路兜底。
+    /// 命中读盘并缩略图进缓存（缓存键为文件路径）；未命中返回 nil。
     private static func loadBundleIcon(base: String, pid: String?) -> UIImage? {
         var dirs: [String] = []
         if let pid = pid { dirs += pidToBundles?[pid] ?? [] }
@@ -929,23 +689,6 @@ class ConfigViewController: UITableViewController {
             }
         }
         return nil
-    }
-
-    /// 读取本地图标路径：去 file:// 前缀，系统根路径经越狱根映射后加载，缩略图进缓存。
-    private static func loadLocalIcon(_ raw: String) -> UIImage? {
-        var path = raw
-        if path.hasPrefix("file://") { path = String(path.dropFirst(7)) }
-        guard path.hasPrefix("/") else { return nil }
-        let mapped: String
-        if path.hasPrefix("/var/jb") || path.hasPrefix("/rootfs") || path.hasPrefix("/var/mobile") {
-            mapped = path
-        } else {
-            mapped = LHPaths.jailbreak(path)
-        }
-        guard let image = UIImage(contentsOfFile: mapped) else { return nil }
-        let thumb = thumbnail(image, side: LH.Icon.row)
-        iconCache.setObject(thumb, forKey: raw as NSString)
-        return thumb
     }
 
     /// 等比铺满正方形图标框，套超椭圆圆角，避免不同图标尺寸不一。
