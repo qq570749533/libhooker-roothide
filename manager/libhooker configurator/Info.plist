@@ -26,7 +26,7 @@
 	<string>Main</string>
 	<key>UIRequiredDeviceCapabilities</key>
 	<array>
-		<string>arm64</string>
+		<string>arm64e</string>
 	</array>
 	<key>UIStatusBarTintParameters</key>
 	<dict>

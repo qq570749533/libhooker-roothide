@@ -27,7 +27,7 @@ xcodebuild -project "$root/libhooker configurator.xcodeproj" \
     -scheme 'libhooker configurator' -configuration Release \
     -sdk "$sdk" -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 VALID_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+    IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64e VALID_ARCHS=arm64e ONLY_ACTIVE_ARCH=NO \
     PRODUCT_BUNDLE_IDENTIFIER=org.coolstar.libhooker-configurator \
     ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
     'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LHC_ROOTHIDE' \
@@ -69,9 +69,9 @@ Section: Tweaks
 Maintainer: Doimty
 Author: CoolStar (libhooker Configurator), Doimty (roothide port)
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-36)
-Description: libhooker 在 RootHide Procursus 下的可选进程与插件配置工具。
- 本产品包含 CoolStar 开发的软件。
- 仅限 Procursus 引导环境授权使用。
+Description: libhooker在RootHideProcursus下的可选进程与插件配置工具。
+ 本产品包含CoolStar开发的软件。
+ 仅限Procursus引导环境授权使用。
 CONTROL
 chmod 0644 "$stage/DEBIAN/control"
 xcrun lipo -archs "$staged_app/$executable"
