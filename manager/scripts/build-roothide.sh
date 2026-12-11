@@ -69,14 +69,16 @@ Section: Tweaks
 Maintainer: Doimty
 Author: CoolStar (libhooker Configurator), Doimty (roothide port)
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-36)
-Description: libhooker在RootHideProcursus下的可选进程与插件配置工具。本产品包含CoolStar开发的软件。仅限Procursus引导环境授权使用。
-  1.新增搜索框实时过滤，批量操作仅作用于当前结果。
-  2.同包多dylib合并为一条，整组开关联动。
-  3.标题优先显示包名，副标题显示包描述；启用置顶、间距加大。
-  4.真实图标替代占位图标，本地bundle优先，源索引/depiction兜底，带缓存。
-  5.卸载后条目实时剔除，计数同步。
-  6.点条目查看描述，长按跳转Sileo；归属反查去空格归一，修复前导空格导致跳转失败。
-  7.备份支持改名、备注并持久化，长按删除、自动清理备注，损坏备份保留原字节。
+Description: libhooker在RootHideProcursus下的可选进程与插件配置工具。
+ 1.新增搜索框实时过滤，批量操作仅作用于当前结果。
+ 2.同包多dylib合并为一条，整组开关联动。
+ 3.标题优先显示包名，副标题显示包描述；启用置顶、间距加大。
+ 4.真实图标替代占位图标，本地bundle优先，源索引/depiction兜底，带缓存。
+ 5.卸载后条目实时剔除，计数同步。
+ 6.点条目查看描述，长按跳转Sileo；归属反查去空格归一，修复前导空格导致跳转失败。
+ 7.备份支持改名、备注并持久化，长按删除、自动清理备注，损坏备份保留原字节。
+ 本产品包含CoolStar开发的软件。
+ 仅限Procursus引导环境授权使用。
 CONTROL
 chmod 0644 "$stage/DEBIAN/control"
 xcrun lipo -archs "$staged_app/$executable"
