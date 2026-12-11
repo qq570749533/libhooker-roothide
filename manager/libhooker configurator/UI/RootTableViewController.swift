@@ -664,8 +664,6 @@ class RootTableViewController: BaseTableViewController {
                     #endif
                     if LHUserDefaults.standard.synchronize() {
                         // synchronize already publishes the saved snapshot; no second disk read.
-                        // 重置成功后一并清空全部插件备注（内存缓存与独立 plist）。
-                        ConfigViewController.clearPersistedNotes()
                         self.reloadTableRows()
                     } else {
                         self.showPreferenceError()
@@ -953,13 +951,7 @@ extension RootTableViewController {
                 let defaults = LHUserDefaults.standard
                 let tree: [String: Any]
                 do {
-                    var loaded = try LHConfigMigration.readBackup(backup)
-                    // 备份快照里的插件备注先取出还原，再从主偏好树剥离，不写回引擎配置。
-                    let savedNotes = loaded.removeValue(forKey: "configuratorNotes")
-                    let notesDict = savedNotes as? [String: String] ?? [:]
-                    LHConfigMigration.writePluginNotes(notesDict)
-                    ConfigViewController.restorePersistedNotes(notesDict)
-                    tree = loaded
+                    tree = try LHConfigMigration.readBackup(backup)
                 } catch {
                     self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
                     return

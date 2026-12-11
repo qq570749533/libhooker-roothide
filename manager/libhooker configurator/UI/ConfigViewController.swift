@@ -21,6 +21,17 @@ struct TweakConfig {
     }
 }
 
+/// 展示层聚合：同一软件包 id 下的多个 dylib 合并为一条；开关整组联动（任一开启即开启，
+/// 关闭则整组关闭）。保存到引擎偏好仍按 dylib 文件名逐条记录。
+struct TweakGroup {
+    let title: String
+    let members: [TweakConfig]
+    /// 组内任一 dylib 处于开启即视为开启。
+    var state: Bool { members.contains { $0.state } }
+    /// 首成员：标题/描述/图标/Sileo 跳转的包信息取它。
+    var primary: TweakConfig { members[0] }
+}
+
 class ConfigViewController: UITableViewController {
     private var enableTweaks = true
     private var customConfig = false
@@ -52,8 +63,10 @@ class ConfigViewController: UITableViewController {
     }
     public var launchService: LaunchService?
     private var tweaksList: [TweakConfig] = []
-    /// 1.6.1：搜索过滤后的可见插件行，section 2 数据源。
-    private var visibleTweaks: [TweakConfig] = []
+    /// 全量聚合组（按包合并），section 2 计数与排序基准。
+    private var tweakGroups: [TweakGroup] = []
+    /// 1.6.1：搜索过滤后的可见插件组，section 2 数据源。
+    private var visibleTweaks: [TweakGroup] = []
     private let searchController = UISearchController()
     /// 1.6.1：上一次快照到本次，插件行的顺序/集合是否变化（开启置顶重排后，就地按行刷新会错位，需整区重建）。
     private var section2OrderChanged = false
@@ -264,9 +277,9 @@ class ConfigViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        guard section == 2, !tweaksList.isEmpty else { return nil }
-        let selected = tweaksList.filter { $0.state }.count
-        return String(format: String(localizationKey: "Tweaks · %d/%d selected"), selected, tweaksList.count)
+        guard section == 2, !tweakGroups.isEmpty else { return nil }
+        let selected = tweakGroups.filter { $0.state }.count
+        return String(format: String(localizationKey: "Tweaks · %d/%d selected"), selected, tweakGroups.count)
     }
 
     private func enablePressed(_ isOn: Bool) {
@@ -422,57 +435,41 @@ class ConfigViewController: UITableViewController {
             return cell
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: "TweakCell", for: indexPath) as! ConfigSwitch
-        let tweak = visibleTweaks[indexPath.row]
+        let group = visibleTweaks[indexPath.row]
+        let tweak = group.primary
         cell.rowIdentifier = tweak.name
-        cell.textLabel?.text = tweak.title
-        cell.imageView?.image = Self.tweakIcon(selected: tweak.state)
+        cell.textLabel?.text = group.title
+        cell.imageView?.image = Self.tweakIcon(selected: group.state)
         Self.packageIcon(forDylibName: tweak.name) { [weak cell] icon in
             guard let cell = cell, cell.rowIdentifier == tweak.name else { return }
-            cell.imageView?.image = icon ?? Self.tweakIcon(selected: tweak.state)
+            cell.imageView?.image = icon ?? Self.tweakIcon(selected: group.state)
         }
         cell.textLabel?.textColor = ThemeManager.labelColour
-        cell.control.lhSetOn(tweak.state, animated: false)
+        cell.control.lhSetOn(group.state, animated: false)
         cell.backgroundColor = ThemeManager.backgroundColour
-        // 副标题：备注在前，后接「: "描述"」；无备注则只显示描述。备注 13pt，描述 12pt（小一号），同灰色；允许两行。
-        let note = Self.notesCache[Self.noteKey(for: tweak)] ?? ""
-        let rawDesc = Self.packageDescription(forDylibName: tweak.name) ?? ""
-        let desc = rawDesc.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\n", with: " ")
-        let subtitle = NSMutableAttributedString()
-        let subtitleColor = UIColor.lhSecondaryLabel
-        if !note.isEmpty {
-            subtitle.append(NSAttributedString(string: note,
-                                               attributes: [.font: LH.Font.subtitle, .foregroundColor: subtitleColor]))
-            if !desc.isEmpty {
-                subtitle.append(NSAttributedString(string: ": \"\(desc)\"",
-                                                   attributes: [.font: LH.Font.caption, .foregroundColor: subtitleColor]))
-            }
-        } else if !desc.isEmpty {
-            subtitle.append(NSAttributedString(string: desc,
-                                               attributes: [.font: LH.Font.caption, .foregroundColor: subtitleColor]))
-        }
-        cell.detailTextLabel?.attributedText = subtitle.length > 0 ? subtitle : nil
-        cell.detailTextLabel?.numberOfLines = 2
+        // 副标题：插件包描述，灰色 12pt，最多三行自适应；无描述则清空。
+        let desc = Self.packageDescription(forDylibName: tweak.name)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        cell.detailTextLabel?.text = (desc ?? "").isEmpty ? nil : desc
+        cell.detailTextLabel?.font = LH.Font.caption
+        cell.detailTextLabel?.textColor = .lhSecondaryLabel
+        cell.detailTextLabel?.numberOfLines = 3
         cell.saveFunc = { [weak self] state in
-            guard let self = self, self.isInteractive,
-                  let index = self.tweaksList.firstIndex(where: { $0.name == tweak.name }) else { return }
-            self.tweaksList[index].state = state
+            guard let self = self, self.isInteractive else { return }
+            // 整组联动：该包下全部 dylib 一并开启或关闭。
+            let memberNames = Set(group.members.map { $0.name })
+            for i in self.tweaksList.indices where memberNames.contains(self.tweaksList[i].name) {
+                self.tweaksList[i].state = state
+            }
             self.save()
         }
-        // 左半区点击：查看完整描述；右半区点击：编辑备注；长按：在 Sileo 打开。
+        // 点击任意位置查看完整描述；长按：在 Sileo 打开。
         cell.onTapDescription = { [weak self] in self?.showDescription(for: tweak) }
-        cell.onTapNote = { [weak self] in self?.editNote(for: tweak) }
         cell.onLongPressOpen = { [weak self] in self?.openInSileo(for: tweak) }
         return cell
     }
 
-    // MARK: - 备注与包映射（跨进程配置页共享，独立 plist 持久化）
+    // MARK: - 包映射（跨进程配置页共享）
 
-    /// 备注独立偏好文件，不写入 libhooker 引擎主偏好；路径与 Migration 共用同一文件。
-    private static let notesURL = LHConfigMigration.pluginNotesURL
-    private static var notesCache: [String: String] = {
-        (try? NSDictionary(contentsOf: notesURL) as? [String: String]) ?? [:]
-    }()
     /// dylib / plist 基名 -> 软件包 id（惰性构建，整 App 共享一份）。
     private static var baseNameToPackage: [String: String]?
     private static var packageById: [String: Package]?
@@ -533,7 +530,8 @@ class ConfigViewController: UITableViewController {
                             bundles[pid, default: []].append(bundleDir)
                         }
                     }
-                    let base = (full as NSString).lastPathComponent
+                    var base = (full as NSString).lastPathComponent
+                    base = base.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !base.isEmpty else { continue }
                     let key: String?
                     if base.hasSuffix(".dylib") {
@@ -543,7 +541,10 @@ class ConfigViewController: UITableViewController {
                     } else {
                         continue
                     }
-                    if let key = key, map[key] == nil { map[key] = pid }
+                    if let rawKey = key {
+                        let normKey = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !normKey.isEmpty, map[normKey] == nil { map[normKey] = pid }
+                    }
                 }
             }
         }
@@ -559,69 +560,12 @@ class ConfigViewController: UITableViewController {
         return loadPackageMap()[base]
     }
 
-    /// 备注键：包 id 优先，显示名兜底（插件未在包管理器登记时仍可存备注）。
-    private static func noteKey(for tweak: TweakConfig) -> String {
-        if let pid = packageID(forDylibName: tweak.name) { return pid }
-        return tweak.displayName
-    }
-
-    private static func persistNotes() {
-        do {
-            let dir = Self.notesURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o755])
-            let data = try PropertyListSerialization.data(fromPropertyList: Self.notesCache, format: .binary, options: 0)
-            try data.write(to: Self.notesURL, options: .atomic)
-        } catch {
-            // 备注落盘失败不阻断主流程，下次编辑再写。
-        }
-    }
-
-    /// 从备份快照还原备注：覆盖内存缓存（落盘由 Migration.writePluginNotes 完成）；空快照清空全部备注。
-    static func restorePersistedNotes(_ notes: [String: String]) {
-        notesCache = notes
-    }
-
-    /// 重置配置时一并清空全部插件备注：内存缓存与独立 plist 同时清除。
-    static func clearPersistedNotes() {
-        notesCache.removeAll()
-        try? FileManager.default.removeItem(at: notesURL)
-    }
-
-    /// 点击左半区：只读展示该插件完整描述（备注编辑走右侧）。
+    /// 点击查看该插件完整描述。
     private func showDescription(for tweak: TweakConfig) {
         guard isInteractive else { return }
         let desc = Self.packageDescription(forDylibName: tweak.name)
         let message = desc ?? String(localizationKey: "No description available.")
         showSimpleAlert(title: tweak.title, message: message)
-    }
-
-    private func editNote(for tweak: TweakConfig) {
-        guard isInteractive else { return }
-        let key = Self.noteKey(for: tweak)
-        let current = Self.notesCache[key] ?? ""
-        let alert = UIAlertController(title: tweak.title,
-                                      message: String(localizationKey: "Set a note for this tweak (leave blank to clear)."),
-                                      preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = current
-            field.placeholder = String(localizationKey: "Note")
-        }
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Cancel"), style: .cancel))
-        alert.addAction(UIAlertAction(title: String(localizationKey: "Save"), style: .default) { [weak self] _ in
-            guard let self = self else { return }
-            let newValue = alert.textFields?.first?.text ?? ""
-            if newValue.isEmpty { Self.notesCache.removeValue(forKey: key) }
-            else { Self.notesCache[key] = newValue }
-            Self.persistNotes()
-            self.refreshNoteRow(for: tweak)
-        })
-        present(alert, animated: true)
-    }
-
-    private func refreshNoteRow(for tweak: TweakConfig) {
-        guard isViewLoaded, let index = visibleTweaks.firstIndex(where: { $0.name == tweak.name }) else { return }
-        tableView.reloadRows(at: [IndexPath(row: index, section: 2)], with: .automatic)
     }
 
     private func openInSileo(for tweak: TweakConfig) {
@@ -645,14 +589,35 @@ class ConfigViewController: UITableViewController {
     }
 
     /// 1.6.1：按搜索词过滤插件列表（显示名或文件名包含即命中）。
+    /// 按软件包 id 聚合：同一包的多个 dylib 合并为一条；未登记包的 dylib 各自成组。
+    private static func buildGroups(from tweaks: [TweakConfig]) -> [TweakGroup] {
+        var keys: [String] = []
+        var members: [String: [TweakConfig]] = [:]
+        for t in tweaks {
+            let pid = packageID(forDylibName: t.name)
+            let key = pid ?? "::single:\(t.name)"
+            if members[key] == nil { keys.append(key) }
+            members[key, default: []].append(t)
+        }
+        let groups = keys.map { TweakGroup(title: members[$0]!.first!.title, members: members[$0]!) }
+        return groups.sorted {
+            // 启用置顶、禁用在后；组内按标题字母序，主成员名兜底。
+            if $0.state != $1.state { return $0.state && !$1.state }
+            let order = $0.title.localizedCaseInsensitiveCompare($1.title)
+            return order == .orderedSame ? $0.primary.name < $1.primary.name : order == .orderedAscending
+        }
+    }
+
     private func applySearchFilter() {
         let text = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespaces)
-        if text.isEmpty { visibleTweaks = tweaksList }
+        if text.isEmpty { visibleTweaks = tweakGroups }
         else {
-            visibleTweaks = tweaksList.filter {
-                $0.title.localizedCaseInsensitiveContains(text)
-                    || $0.displayName.localizedCaseInsensitiveContains(text)
-                    || $0.name.localizedCaseInsensitiveContains(text)
+            visibleTweaks = tweakGroups.filter { group in
+                group.title.localizedCaseInsensitiveContains(text)
+                    || group.members.contains {
+                        $0.displayName.localizedCaseInsensitiveContains(text)
+                            || $0.name.localizedCaseInsensitiveContains(text)
+                    }
             }
         }
     }
@@ -765,7 +730,7 @@ class ConfigViewController: UITableViewController {
             return text
         case 1:
             var help = String(localizationKey: "With custom selection off, only the tweak's existing Filter applies. With it on, Allow (0) permits only selected tweaks; Deny (1) blocks selected tweaks. Filters still apply in both modes.")
-            help += "\n\n" + String(localizationKey: "Tap a tweak name to edit its note; long-press to open it in Sileo.")
+            help += "\n\n" + String(localizationKey: "Tap a tweak to view the full description; long-press to open it in Sileo.")
             if let error = tweakListError { help += "\n\n" + error }
             return help
         case 2:
@@ -890,6 +855,7 @@ class ConfigViewController: UITableViewController {
                 let order = $0.title.localizedCaseInsensitiveCompare($1.title)
                 return order == .orderedSame ? $0.name < $1.name : order == .orderedAscending
             }
+        tweakGroups = Self.buildGroups(from: tweaksList)
         section2OrderChanged = previousOrder != tweaksList.map { $0.name }
         applySearchFilter()
         if isViewLoaded { updateHeader() }

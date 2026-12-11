@@ -168,7 +168,7 @@
 "Delete Backup" = "删除备份";
 "Rename or Note" = "改名 / 备注";
 "Set a note for this backup (leave blank to clear)." = "为该备份设置备注（留空清除）。";
-"Tap a tweak name to edit its note; long-press to open it in Sileo." = "点击左侧查看完整描述，右侧修改备注；长按可在 Sileo 中打开。";
+"Tap a tweak to view the full description; long-press to open it in Sileo." = "点击插件查看完整描述；长按可在 Sileo 中打开。";
 "Restore Backup" = "恢复备份";
 "Backup Configuration" = "备份配置";
 "A backup of the current configuration was saved." = "当前配置已保存为一份备份。";
@@ -230,7 +230,6 @@
 "The libhooker preferences must contain a dictionary." = "libhooker 配置文件的根节点必须为字典。";
 "Save" = "保存";
 "Note" = "备注";
-"Set a note for this tweak (leave blank to clear)." = "设置该插件备注（留空清除）";
 "No description available." = "暂无描述。";
 "Unable to Open" = "无法打开";
 "This tweak is not registered in the package manager, so it cannot be opened in Sileo." = "未在包管理器中登记该插件，无法跳转到 Sileo。";

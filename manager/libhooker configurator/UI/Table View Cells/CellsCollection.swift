@@ -158,10 +158,8 @@ class OldABIEnabledSwitch: LHSwitchCell {
 
 class ConfigSwitch: LHSwitchCell {
     var saveFunc: ((_ state: Bool) -> Void)?
-    /// 单击左半区：只读查看完整描述。
+    /// 单击：只读查看完整描述。
     var onTapDescription: (() -> Void)?
-    /// 单击右半区：编辑该插件备注。
-    var onTapNote: (() -> Void)?
     /// 长按：在 Sileo 中打开该插件详情。
     var onLongPressOpen: (() -> Void)?
     /// 当前行对应的 dylib 全名：图标回填时据此防止复用错位。
@@ -190,20 +188,14 @@ class ConfigSwitch: LHSwitchCell {
         super.prepareForReuse()
         saveFunc = nil   // 自带的 didChange target 保留；外部回调只走 saveFunc
         onTapDescription = nil
-        onTapNote = nil
         onLongPressOpen = nil
         rowIdentifier = nil
         detailTextLabel?.text = nil
     }
 
     @objc private func handleTap(_ gesture: UITapGestureRecognizer) {
-        // 左半区（图标 + 标题）查看描述；右半区（靠近开关）编辑备注。
-        let point = gesture.location(in: contentView)
-        if point.x < contentView.bounds.midX {
-            onTapDescription?()
-        } else {
-            onTapNote?()
-        }
+        // 点击任意位置查看完整描述。
+        onTapDescription?()
     }
 
     @objc private func handleLongPress(_ gesture: UILongPressGestureRecognizer) {
