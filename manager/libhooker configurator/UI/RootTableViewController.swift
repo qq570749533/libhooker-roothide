@@ -175,7 +175,7 @@ class RootTableViewController: BaseTableViewController {
                 return
             }
             self.refreshControl?.endRefreshing()
-            // 1.6.1：兜底清理历史超量备份（累积超过上限的旧备份一并删到最新 3 份）。
+            // 1.6.1：兜底清理历史超量备份（累积超过上限的旧备份一并删到最新 6 份）。
             LHConfigMigration.pruneBackups(of: LHPaths.preferencesURL(), protecting: nil)
             self.reloadTableRows()
         }
@@ -624,7 +624,7 @@ class RootTableViewController: BaseTableViewController {
             case .backup:
                 #if LHC_ROOTHIDE
                 do {
-                    // 直接把当前配置文件复制成一份备份，并把历史超量备份清到上限（最新 3 份）。
+                    // 直接把当前配置文件复制成一份备份，并把历史超量备份清到上限（最新 6 份）。
                     _ = try LHConfigMigration.backup(LHPaths.preferencesURL(), prune: true)
                     Haptics.selection()
                     let alert = LHAlertController(title: String(localizationKey: "Backup Configuration"),
@@ -958,7 +958,17 @@ extension RootTableViewController {
                 }
                 // 在锁内先备份当前状态（恢复选错了还能再恢复回来；备份失败就不恢复）；
                 // 只有恢复成功后才清理旧备份，且永远保留刚选中的这一份。
-                defaults.backUpBeforeSaving(protecting: backup)
+                // 去重：当前配置与任一已有备份内容一致时，只是在备份之间来回切换，不重复留底。
+                let restoreTarget = backup
+                defaults.backUpBeforeSaving(protecting: restoreTarget) { root in
+                    for existing in LHConfigMigration.backups(of: url) {
+                        if let saved = try? LHConfigMigration.readBackup(existing),
+                           LHStrict.plistEqual(root, saved) {
+                            return false
+                        }
+                    }
+                    return true
+                }
                 defaults.replaceWholeFile(with: tree)
                 if !defaults.synchronize() { self.showPreferenceError() }
                 Haptics.warning()

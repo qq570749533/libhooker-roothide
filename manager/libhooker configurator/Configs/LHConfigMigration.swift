@@ -192,9 +192,9 @@ enum LHConfigMigration {
         }
     }
 
-    // MARK: Backups (org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss[-NN], newest three kept)
+    // MARK: Backups (org.coolstar.libhooker.plist.bak-yyyyMMdd-HHmmss[-NN], newest six kept)
 
-    static let backupLimit = 3
+    static let backupLimit = 6
     private static let backupInfix = ".bak-"
 
     /// The stamp after ".bak-": "yyyyMMdd-HHmmss" (UTC), plus "-01"…"-99" for further backups in the same
@@ -224,7 +224,7 @@ enum LHConfigMigration {
     }
 
     /// Copies the current file (if any) next to itself under a name no other backup uses, then (with
-    /// `prune`) keeps the newest three. A symbolic link is backed up as a copy of its target when that can
+    /// `prune`) keeps the newest six. A symbolic link is backed up as a copy of its target when that can
     /// be read (else the link itself). Returns the new backup.
     @discardableResult
     static func backup(_ url: URL, now: Date = Date(), fileManager: FileManager = .default, prune: Bool = true) throws -> URL? {
