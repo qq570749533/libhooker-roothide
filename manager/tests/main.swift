@@ -528,21 +528,21 @@ do {
         try expect(LHConfigMigration.allowedCount(active) == 1, "allowed count")
     }
 
-    try test("backups-keep-three-and-restore") { directory in
+    try test("backups-keep-six-and-restore") { directory in
         let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
         try expect(try LHConfigMigration.backup(url) == nil, "nothing to back up")
-        for index in 0..<5 {
+        for index in 0..<7 {
             try writePlist(["generation": index], to: url)
             try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_700_000_000 + Double(index)))
         }
         let backups = LHConfigMigration.backups(of: url)
-        try expect(backups.count == 3, "only the newest three kept")
-        try expect(try LHConfigMigration.readBackup(backups[0])["generation"] as? Int == 4, "newest first")
+        try expect(backups.count == 6, "only the newest six kept")
+        try expect(try LHConfigMigration.readBackup(backups[0])["generation"] as? Int == 6, "newest first")
         let store = LHUserDefaults(url: url)
         try writePlist(["generation": 9], to: url)
         let tree = try LHConfigMigration.readBackup(backups[2])
         store.update { _ in tree }
-        try expect(store.synchronize() && (try readPlist(url))["generation"] as? Int == 2, "restore replaces the whole tree atomically")
+        try expect(store.synchronize() && (try readPlist(url))["generation"] as? Int == 4, "restore replaces the whole tree atomically")
     }
 
     try test("effect-matches-engine-tweak-list-validation") { _ in
@@ -654,7 +654,7 @@ do {
         try expect(store.synchronize() && (try readPlist(url))["generation"] as? Int == 0, "restored")
         LHConfigMigration.pruneBackups(of: url, protecting: chosen)
         backups = LHConfigMigration.backups(of: url)
-        try expect(backups.count == 3 && backups.contains(chosen), "pruned to three, the chosen backup kept")
+        try expect(backups.count == 4 && backups.contains(chosen), "pruned to six, the chosen backup kept")
         try expect(try LHConfigMigration.readBackup(backups[0])["generation"] as? Int == 2, "the pre-restore backup is newest")
     }
 
@@ -772,7 +772,7 @@ do {
         }
         try writePlist(["generation": 1], to: url)
         for _ in 0..<4 { try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_700_000_000)) }
-        try expect(LHConfigMigration.backups(of: url).count == 3, "only stamped backups are listed and pruned")
+        try expect(LHConfigMigration.backups(of: url).count == 4, "only stamped backups are listed and pruned")
         try expect(fm.fileExists(atPath: url.path + ".bak-whatever-123456"), "unrelated files are never pruned")
     }
 
@@ -786,7 +786,7 @@ do {
         store.update(LHConfigMigration.resettingActive())
         try expect(store.synchronize(), "reset")
         let backups = LHConfigMigration.backups(of: url)
-        try expect(backups.count == 3 && (try LHConfigMigration.readBackup(backups[0]))["generation"] as? Int == 1,
+        try expect(backups.count == 4 && (try LHConfigMigration.readBackup(backups[0]))["generation"] as? Int == 1,
                    "the backup holds the edit made after this store read the file, pruned after the save")
         try expect((try readPlist(url))["tweakconfigs"] == nil, "reset")
         // A condition decided against the latest file can skip the backup.
