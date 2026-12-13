@@ -135,11 +135,13 @@ assert "code = posix_spawnattr_set_persona_np(" in bridge and "if (!code) code =
     and "if (!code) code = posix_spawnattr_set_persona_gid_np(" in bridge, "persona SPI results must be checked"
 
 build = read(ROOT / "scripts/build-roothide.sh")
-for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "Architecture: iphoneos-arm64e",
+for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "deb_arch=iphoneos-arm64",
+                 "Architecture: $deb_arch",
                  "roothide, org.coolstar.libhooker (>= 1.6.9-36)", "-lroothide",
                  "LHC_ROOTHIDE", "IsTweakManager", "--root-owner-group",
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"',
-                 'ldid -S"$root/Entitlements-roothide.plist"']:
+                 'ldid -S"$root/Entitlements-roothide.plist"',
+                 "xcrun strip -x", "DEBIAN/md5sums"]:
     assert contract in build, f"Missing build contract: {contract}"
 assert "chmod 4755" not in build and "curl " not in build and "scp " not in build
 workflow_path = ROOT / ".github/workflows/main.yml"

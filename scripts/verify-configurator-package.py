@@ -19,7 +19,7 @@ assert dpkg, 'dpkg-deb missing'
 metadata=subprocess.check_output([dpkg,'-f',str(package)],text=True)
 fields=dict(line.split(': ',1) for line in metadata.splitlines() if ': ' in line and not line.startswith(' '))
 assert fields['Package']=='org.coolstar.libhooker-configurator'
-assert fields['Architecture']=='iphoneos-arm64e'
+assert fields['Architecture']=='iphoneos-arm64'
 assert 'org.coolstar.libhooker (>= 1.6.9-36)' in fields['Depends']
 assert 'roothide' in fields['Depends'].split(', ')
 assert 'firmware (>= 15.0)' in fields['Depends']
@@ -65,6 +65,10 @@ with tempfile.TemporaryDirectory(prefix='verify-configurator-',dir='worker') as 
     assert not entitlement_data.get('com.apple.private.reboot')
     license_file=root/'usr/share/doc/org.coolstar.libhooker-configurator/copyright'
     assert license_file.read_bytes()==Path('manager/LICENSE').read_bytes()
+    doc_dir=root/'usr/share/doc/org.coolstar.libhooker-configurator'
+    assert {p.name for p in doc_dir.iterdir()}=={'copyright'}
+    assert (root/'DEBIAN/md5sums').is_file()
+    assert not any(p.name=='README.md' for p in root.rglob('*') if p.is_file())
     assert not any((root/'DEBIAN'/name).exists() for name in ('postinst','preinst','postrm','prerm'))
     assert not (root/'var/mobile/Library/Preferences').exists()
 print('PASS optional Configurator package: metadata, iOS15 app, dependency, localization, license and no privileged helper')

@@ -4,37 +4,56 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 : "${THEOS:?Set THEOS to the pinned RootHide Theos checkout}"
 THEOS="$(cd "$THEOS" && pwd)"
-sdk="${LHC_SDK:-$(xcrun --sdk iphoneos --show-sdk-path)}"
 derived="${LHC_BUILD_DIR:-$root/.build/roothide}"
 output="${LHC_OUTPUT_DIR:-$root/packages}"
 version="${LHC_PACKAGE_VERSION:-1.6.0}"
 package=org.coolstar.libhooker-configurator
+# 独立配置 App：arm64 单片（与独立可执行先例一致，不编 arm64e 单片、不做 fat）。
+deb_arch=iphoneos-arm64
 
-for tool in xcodebuild xcrun ldid dpkg-deb; do
-    command -v "$tool" >/dev/null || { printf 'Required build tool missing: %s\n' "$tool" >&2; exit 1; }
+# 固定编译 SDK 为 16.5；可用 LHC_SDK 覆盖。不跟随 CI 机最新 SDK，避免新 SDK 引入 16.5 不存在的符号。
+resolve_sdk() {
+	if [[ -n "${LHC_SDK:-}" && -d "$LHC_SDK" ]]; then
+		echo "$LHC_SDK"; return
+	fi
+	local pinned
+	pinned="$(xcrun --sdk iphoneos16.5 --show-sdk-path 2>/dev/null || true)"
+	if [[ -n "$pinned" && -d "$pinned" ]]; then
+		echo "$pinned"; return
+	fi
+	local latest
+	latest="$(xcrun --sdk iphoneos --show-sdk-path)"
+	printf 'warning: iPhoneOS 16.5 SDK not found, falling back to %s\n' "$latest" >&2
+	echo "$latest"
+}
+sdk="$(resolve_sdk)"
+
+for tool in xcodebuild xcrun ldid dpkg-deb md5sum; do
+	command -v "$tool" >/dev/null || { printf 'Required build tool missing: %s\n' "$tool" >&2; exit 1; }
 done
 [[ -d "$sdk" ]] || { printf 'SDK not found: %s (set LHC_SDK)\n' "$sdk" >&2; exit 1; }
 [[ -f "$THEOS/vendor/include/roothide/roothide.h" || -f "$THEOS/include/roothide/roothide.h" ]] || {
-    printf 'RootHide headers missing from THEOS\n' >&2; exit 1;
+	printf 'RootHide headers missing from THEOS\n' >&2; exit 1;
 }
 [[ -f "$THEOS/vendor/lib/iphone/roothide/libroothide.tbd" ]] || {
-    printf 'RootHide libroothide.tbd missing from THEOS/vendor/lib/iphone/roothide\n' >&2; exit 1;
+	printf 'RootHide libroothide.tbd missing from THEOS/vendor/lib/iphone/roothide\n' >&2; exit 1;
 }
 # Reject malformed control-file values before writing the package metadata.
 [[ "$version" =~ ^[0-9][A-Za-z0-9.+:~\-]*$ ]] || { printf 'Invalid package version\n' >&2; exit 1; }
 
 xcodebuild -project "$root/libhooker configurator.xcodeproj" \
-    -scheme 'libhooker configurator' -configuration Release \
-    -sdk "$sdk" -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
-    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-    IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 VALID_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
-    PRODUCT_BUNDLE_IDENTIFIER=org.coolstar.libhooker-configurator \
-    ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
-    'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LHC_ROOTHIDE' \
-    'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) LHC_ROOTHIDE=1' \
-    "HEADER_SEARCH_PATHS=\$(inherited) \"$root/apple_include\" \"$THEOS/vendor/include\" \"$THEOS/include\"" \
-    "LIBRARY_SEARCH_PATHS=\$(inherited) \"$THEOS/vendor/lib/iphone/roothide\"" \
-    'OTHER_LDFLAGS=$(inherited) -lroothide'
+	-scheme 'libhooker configurator' -configuration Release \
+	-sdk "$sdk" -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
+	CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+	IPHONEOS_DEPLOYMENT_TARGET=15.0 ARCHS=arm64 VALID_ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+	PRODUCT_BUNDLE_IDENTIFIER=org.coolstar.libhooker-configurator \
+	ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES=NO \
+	'COPY_PHASE_STRIP=YES' \
+	'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) LHC_ROOTHIDE' \
+	'GCC_PREPROCESSOR_DEFINITIONS=$(inherited) LHC_ROOTHIDE=1' \
+	"HEADER_SEARCH_PATHS=\$(inherited) \"$root/apple_include\" \"$THEOS/vendor/include\" \"$THEOS/include\"" \
+	"LIBRARY_SEARCH_PATHS=\$(inherited) \"$THEOS/vendor/lib/iphone/roothide\"" \
+	'OTHER_LDFLAGS=$(inherited) -lroothide'
 
 app="$derived/Build/Products/Release-iphoneos/libhooker.app"
 [[ -d "$app" ]] || { printf 'Built app missing: %s\n' "$app" >&2; exit 1; }
@@ -43,7 +62,7 @@ temp_root="${TMPDIR:-/tmp}"
 temp_root="$(cd "$temp_root" && pwd)"
 stage="$(mktemp -d "$temp_root/lhc-roothide.XXXXXX")"
 cleanup() {
-    case "$stage" in "$temp_root"/lhc-roothide.*) rm -rf -- "$stage" ;; esac
+	case "$stage" in "$temp_root"/lhc-roothide.*) rm -rf -- "$stage" ;; esac
 }
 trap cleanup EXIT
 mkdir -p "$stage/Applications" "$stage/DEBIAN" "$stage/usr/share/doc/$package" "$output"
@@ -55,32 +74,34 @@ executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$staged_ap
 [[ "$executable" == libhooker ]] || { printf 'Unexpected app executable\n' >&2; exit 1; }
 chmod -R u=rwX,go=rX "$stage"
 chmod 0755 "$staged_app/$executable"
+
+# 去掉调试/全局符号，保留 Swift 反射与 ObjC 运行时所需 section；strip 后再重签。
+xcrun strip -x "$staged_app/$executable"
 ldid -S"$root/Entitlements-roothide.plist" "$staged_app/$executable"
+
+# 运行时文档只保留版权 LICENSE；README 是开发说明，不进 deb。
 cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"
-cp "$root/README.md" "$stage/usr/share/doc/$package/README.md"
+
+# 生成 DEBIAN/md5sums（dpkg 完整性校验用；不含 DEBIAN 自身）。
+( cd "$stage" && find . -type f ! -path "./DEBIAN/*" -print0 \
+	| sort -z | xargs -0 md5sum | sed 's#  \./#  #' > DEBIAN/md5sums )
+chmod 0644 "$stage/DEBIAN/md5sums"
 
 cat > "$stage/DEBIAN/control" <<CONTROL
 Package: $package
 Name: libhooker Configurator
 Version: $version
-Architecture: iphoneos-arm64e
+Architecture: $deb_arch
 Priority: optional
 Section: Tweaks
 Maintainer: Doimty
 Author: CoolStar (libhooker Configurator), Doimty (roothide port)
 Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-36)
-Description: libhooker在RootHideProcursus下的可选进程与插件配置工具。本产品包含CoolStar开发的软件。仅限Procursus引导环境授权使用。
- * 新增搜索框实时过滤，批量操作仅作用于当前结果。
- * 同包多dylib合并为一条，整组开关联动。
- * 标题优先显示包名，副标题显示包描述；启用置顶、间距加大。
- * 真实图标替代占位图标，本地bundle优先，源索引/depiction兜底，带缓存。
- * 卸载插件后条目实时剔除，计数同步。
- * 点条目查看描述，长按跳转Sileo；归属反查去空格归一，修复前导空格导致跳转失败。
- * 备份支持改名，长按删除。
+Description: libhooker 在 RootHide Procursus 下的可选进程与插件配置工具。本产品包含 CoolStar 开发的软件，仅限 Procursus 引导环境授权使用。
 CONTROL
 chmod 0644 "$stage/DEBIAN/control"
 xcrun lipo -archs "$staged_app/$executable"
 xcrun otool -L "$staged_app/$executable"
-deb="$output/${package}_${version}_iphoneos-arm64e.deb"
+deb="$output/${package}_${version}_${deb_arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$deb"
 printf 'Built %s\n' "$deb"
