@@ -19,7 +19,7 @@ assert dpkg, 'dpkg-deb missing'
 metadata=subprocess.check_output([dpkg,'-f',str(package)],text=True)
 fields=dict(line.split(': ',1) for line in metadata.splitlines() if ': ' in line and not line.startswith(' '))
 assert fields['Package']=='org.coolstar.libhooker-configurator'
-assert fields['Architecture']=='iphoneos-arm64'
+assert fields['Architecture']=='iphoneos-arm64e'
 assert 'org.coolstar.libhooker (>= 1.6.9-36)' in fields['Depends']
 assert 'roothide' in fields['Depends'].split(', ')
 assert 'firmware (>= 15.0)' in fields['Depends']

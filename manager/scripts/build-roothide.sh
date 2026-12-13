@@ -8,8 +8,10 @@ derived="${LHC_BUILD_DIR:-$root/.build/roothide}"
 output="${LHC_OUTPUT_DIR:-$root/packages}"
 version="${LHC_PACKAGE_VERSION:-1.6.0}"
 package=org.coolstar.libhooker-configurator
-# 独立配置 App：arm64 单片（与独立可执行先例一致，不编 arm64e 单片、不做 fat）。
-deb_arch=iphoneos-arm64
+# 二进制：arm64 单片（独立配置 App，不编 arm64e 单片、不做 fat）。
+# control 架构标注沿用 arm64e，与 Dopamine2 RootHide 固件匹配；标 arm64 会被 Sileo 拒装。
+# 切片与 control 标注是两件事：切片 arm64，标注 arm64e。
+deb_arch=iphoneos-arm64e
 
 # 固定编译 SDK 为 16.5；可用 LHC_SDK 覆盖。不跟随 CI 机最新 SDK，避免新 SDK 引入 16.5 不存在的符号。
 resolve_sdk() {
