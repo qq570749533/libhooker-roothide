@@ -617,6 +617,7 @@ class ConfigViewController: UITableViewController {
                     || group.members.contains {
                         $0.displayName.localizedCaseInsensitiveContains(text)
                             || $0.name.localizedCaseInsensitiveContains(text)
+                            || (Self.packageDescription(forDylibName: $0.name)?.localizedCaseInsensitiveContains(text) ?? false)
                     }
             }
         }
