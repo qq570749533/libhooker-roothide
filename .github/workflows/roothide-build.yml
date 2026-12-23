@@ -31,7 +31,7 @@ permissions:
 jobs:
   package:
     name: Package (roothide, iOS 15)
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 40
     env:
       THEOS: ${{ github.workspace }}/theos
@@ -72,11 +72,8 @@ jobs:
       - name: Install packaging tools
         run: |
           set -euo pipefail
-          # make 用系统自带 /usr/bin/make；只补 ldid、dpkg，避免 brew 拉额外依赖链卡住。
-          for formula in ldid dpkg; do
-            brew list --versions "$formula" >/dev/null 2>&1 || brew install "$formula"
-          done
-          command -v ldid dpkg make
+          brew install ldid dpkg xz
+          command -v ldid dpkg xz make
 
       - name: Install roothide Theos
         run: |
