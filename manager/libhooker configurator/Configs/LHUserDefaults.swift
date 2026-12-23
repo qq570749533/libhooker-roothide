@@ -423,12 +423,6 @@ final class LHUserDefaults {
     private(set) var problem: LHPreferencesProblem?
     /// The next synchronize() may replace a file the engine ignores (restore, repair, reset).
     private var replacesIgnoredFile = false
-    /// The next synchronize() first backs up the file it read under the lock (see backUpBeforeSaving).
-    private struct BackupRequest {
-        let protecting: URL?
-        let condition: (([String: Any]) -> Bool)?
-    }
-    private var backupRequest: BackupRequest?
 
     /// Lists and bulk actions must not write before the preferences were read successfully: an
     /// unread store looks like an empty denylist.
@@ -501,20 +495,11 @@ final class LHUserDefaults {
         changes.append(.root { tree ?? $0 })
     }
 
-    /// Back up the file as the next synchronize() reads it under the lock, before it writes (nothing is
-    /// written when that fails). `condition` decides against that latest content whether a backup is
-    /// needed at all. After a successful save old backups are pruned, always keeping `protecting`.
-    func backUpBeforeSaving(protecting: URL? = nil, when condition: (([String: Any]) -> Bool)? = nil) {
-        backupRequest = BackupRequest(protecting: protecting, condition: condition)
-    }
-
     private struct Snapshot {
         var values: [String: Any]
         var problem: LHPreferencesProblem?
         /// The readable target of an ignored symbolic link.
         var target: [String: Any]?
-        /// The bytes read (a symbolic link's target bytes), for a backup of exactly what was read.
-        var raw: Data?
     }
 
     private static func read(at url: URL) throws -> Snapshot {
@@ -525,20 +510,18 @@ final class LHUserDefaults {
         case .tooLarge: return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .tooLarge, targetReadable: false))
         case .symbolicLink:
             var target: [String: Any]?
-            var raw: Data?
             if case .data(let data)? = try? lhReadRegularFile(url.path, follow: true, maxBytes: max) {
-                raw = data
                 target = parse(data)
             }
             return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .symbolicLink, targetReadable: target != nil),
-                            target: target, raw: raw)
+                            target: target)
         case .data(let data):
             // Unparsable or not a dictionary: the engine ignores it (loads everything), so read it as
             // empty with a problem, like the other ignored files; only a whole replacement may write.
             guard let values = parse(data) else {
-                return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .invalidPlist, targetReadable: false), raw: data)
+                return Snapshot(values: [:], problem: LHPreferencesProblem(kind: .invalidPlist, targetReadable: false))
             }
-            return Snapshot(values: values, raw: data)
+            return Snapshot(values: values)
         }
     }
 
@@ -601,13 +584,11 @@ final class LHUserDefaults {
         generation &+= 1
         hasLoaded = true
         let replacing = replacesIgnoredFile
-        let backupRequest = self.backupRequest
         defer {
             pending.removeAll()
             removed.removeAll()
             changes.removeAll()
             replacesIgnoredFile = false
-            self.backupRequest = nil
         }
         do {
             let url = urlProvider() // Resolve the current bootstrap through the API on each save.
@@ -650,36 +631,14 @@ final class LHUserDefaults {
                     String(format: NSLocalizedString("The libhooker preferences would exceed %ld MB; the engine would ignore them.", comment: ""),
                            LHPaths.maxConfigurationBytes / 1024 / 1024)])
             }
-            if let request = backupRequest, request.condition?(snapshot.values) ?? true {
-                try backUp(snapshot, of: url)
-            }
             try atomicWrite(data, to: url)
             persisted = latest
             problem = nil
             lastError = nil
-            if let request = backupRequest {
-                LHConfigMigration.pruneBackups(of: url, protecting: request.protecting, fileManager: fileManager)
-            }
             return true
         } catch {
             lastError = error
             return false
-        }
-    }
-
-    /// Under the lock: back up the just-read content. Raw bytes are kept byte-for-byte (a corrupt plist,
-    /// an unreadable link target) just as the engine sees them; without a raw read the file is copied.
-    /// A failure aborts the save.
-    private func backUp(_ snapshot: Snapshot, of url: URL) throws {
-        do {
-            if let raw = snapshot.raw { try LHConfigMigration.backup(raw, of: url) }
-            else { try LHConfigMigration.backup(url, fileManager: fileManager, prune: false) }
-        } catch {
-            let underlying = error as NSError
-            throw NSError(domain: underlying.domain, code: underlying.code, userInfo: [
-                NSLocalizedDescriptionKey: NSLocalizedString("The backup could not be created, so nothing was changed.", comment: "")
-                    + " " + underlying.localizedDescription,
-                NSUnderlyingErrorKey: underlying])
         }
     }
 

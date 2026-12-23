@@ -247,13 +247,6 @@ enum LHConfigMigration {
         return target
     }
 
-    /// Stores `data` (the file's bytes as just read under the preferences lock) as a new backup of `url`.
-    /// Never prunes; the caller prunes once its save succeeded.
-    @discardableResult
-    static func backup(_ data: Data, of url: URL, now: Date = Date()) throws -> URL {
-        try writeBackup(of: url, now: now) { try data.write(to: $0, options: .withoutOverwriting) }
-    }
-
     /// Picks the first unused backup name for `now` and creates it with `write`.
     private static func writeBackup(of url: URL, now: Date, _ write: (URL) throws -> Void) throws -> URL {
         let formatter = DateFormatter()

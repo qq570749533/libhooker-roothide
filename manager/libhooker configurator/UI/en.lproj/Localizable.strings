@@ -167,7 +167,7 @@
 "Empty Allowlist (Recommended Only)" = "Empty Allowlist (Recommended Only)";
 "Generate from Current Configuration" = "Generate from Current Configuration";
 "In allowlist mode, processes that are not listed never load tweaks. The default configuration cannot be changed." = "In allowlist mode, processes that are not listed never load tweaks. The default configuration cannot be changed.";
-"No backups yet. A backup is made automatically before a mode switch replaces a saved configuration." = "No backups yet. A backup is made automatically before a mode switch replaces a saved configuration.";
+"No backups yet. Create one manually from the backup option." = "No backups yet. Create one manually from the backup option.";
 "Not Allowed" = "Not Allowed";
 "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back." = "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back.";
 "Only the %d processes you allowed load tweaks" = "Only the %d processes you allowed load tweaks";
@@ -226,11 +226,10 @@
 "Batch" = "Batch";
 "Fix Preference File" = "Fix Preference File";
 "libhooker ignores the preference file (a symbolic link, not a regular file, larger than 4 MB, or not a valid property list) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More." = "libhooker ignores the preference file (a symbolic link, not a regular file, larger than 4 MB, or not a valid property list) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More.";
-"The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed." = "The allowlist will be reset to SpringBoard, Settings and Web Content. The saved denylist configuration is not changed.";
+"The allowlist will be reset to SpringBoard, Settings and Web Content. The saved denylist configuration is not changed." = "The allowlist will be reset to SpringBoard, Settings and Web Content. The saved denylist configuration is not changed.";
 "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process." = "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process.";
 "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process." = "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process.";
 "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process." = "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process.";
-"A backup is made first." = "A backup is made first.";
 "Replace with a Regular Copy" = "Replace with a Regular Copy";
 "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host." = "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host.";
 "Remove All from Allowlist" = "Remove All from Allowlist";

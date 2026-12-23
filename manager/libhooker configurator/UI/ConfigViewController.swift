@@ -650,7 +650,7 @@ class ConfigViewController: UITableViewController {
     ]
 
     /// 读 PreferenceBundle 内嵌图标：优先经包安装清单定位 bundle 目录，再按同名目录兜底。
-    /// 命中读盘并缩略图进缓存（缓存键为文件路径）；未命中返回 nil。
+    /// 命中先查缓存；未命中读盘缩略图并入库（缓存键为文件路径）；找不到返回 nil。
     private static func loadBundleIcon(base: String, pid: String?) -> UIImage? {
         var dirs: [String] = []
         if let pid = pid { dirs += pidToBundles?[pid] ?? [] }
@@ -665,6 +665,7 @@ class ConfigViewController: UITableViewController {
             }
             for name in bundleIconNames {
                 let path = dir.hasSuffix("/") ? dir + name : dir + "/" + name
+                if let cached = iconCache.object(forKey: path as NSString) { return cached }
                 guard let image = UIImage(contentsOfFile: path) else { continue }
                 let thumb = thumbnail(image, side: LH.Icon.row)
                 iconCache.setObject(thumb, forKey: path as NSString)

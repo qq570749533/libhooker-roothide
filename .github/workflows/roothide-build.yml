@@ -4,6 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches:
+      - main
       - fix/ios15-roothide-20261031
       - fix/ios1541-startup
       - feature/configurator-roothide

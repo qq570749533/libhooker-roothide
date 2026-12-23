@@ -11,7 +11,6 @@
 		E1363859261385AE00698D55 /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = E1363858261385AD00698D55 /* Main.storyboard */; };
 		E136385F2613870F00698D55 /* RootTableViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E136385E2613870F00698D55 /* RootTableViewController.swift */; };
 		E13638642613881D00698D55 /* CellsCollection.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638632613881D00698D55 /* CellsCollection.swift */; };
-		E13638682613885B00698D55 /* UserDefaults+Optional.swift in Sources */ = {isa = PBXBuildFile; fileRef = E13638672613885B00698D55 /* UserDefaults+Optional.swift */; };
 		E136386C2613A13900698D55 /* ConfigViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E136386B2613A13900698D55 /* ConfigViewController.swift */; };
 		B48D98ECB75BFC12D585E270 /* AppExtensionListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D39C363F3138D59944B724C /* AppExtensionListView.swift */; };
 		E4EAE720832DC22B19A3CD88 /* AllowlistSetupViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66A6FE5A1383A1AD2EEBB082 /* AllowlistSetupViewController.swift */; };
@@ -43,7 +42,6 @@
 		E1363858261385AD00698D55 /* Main.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = Main.storyboard; sourceTree = "<group>"; };
 		E136385E2613870F00698D55 /* RootTableViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootTableViewController.swift; sourceTree = "<group>"; };
 		E13638632613881D00698D55 /* CellsCollection.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = CellsCollection.swift; sourceTree = "<group>"; };
-		E13638672613885B00698D55 /* UserDefaults+Optional.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = "UserDefaults+Optional.swift"; sourceTree = "<group>"; };
 		E136386B2613A13900698D55 /* ConfigViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConfigViewController.swift; sourceTree = "<group>"; };
 		8D39C363F3138D59944B724C /* AppExtensionListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppExtensionListView.swift; sourceTree = "<group>"; };
 		66A6FE5A1383A1AD2EEBB082 /* AllowlistSetupViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AllowlistSetupViewController.swift; sourceTree = "<group>"; };
@@ -99,7 +97,6 @@
 		E13638662613884D00698D55 /* Contrib */ = {
 			isa = PBXGroup;
 			children = (
-				E13638672613885B00698D55 /* UserDefaults+Optional.swift */,
 				F110FFED25C61EBC00658679 /* String+LocalizedHelpers.swift */,
 			);
 			path = Contrib;
@@ -349,7 +346,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				E136386C2613A13900698D55 /* ConfigViewController.swift in Sources */,
-				E13638682613885B00698D55 /* UserDefaults+Optional.swift in Sources */,
 				F16EE73325C02154006FF2E6 /* ControlFileParser.swift in Sources */,
 				F16EE73A25C037E0006FF2E6 /* mountData.c in Sources */,
 				F16EE73125C02154006FF2E6 /* String-TrimLeadingWhitespace.swift in Sources */,

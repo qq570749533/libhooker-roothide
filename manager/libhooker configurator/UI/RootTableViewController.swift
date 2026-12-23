@@ -648,7 +648,7 @@ class RootTableViewController: BaseTableViewController {
                 #endif
                 let alert = LHAlertController(title: String(localizationKey: "Reset Configuration"),
                                               message: String(localizationKey: LHUserDefaults.standard.mode == .allow
-                                                ? "The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed."
+                                                ? "The allowlist will be reset to SpringBoard, Settings and Web Content. The saved denylist configuration is not changed."
                                                 : "Tweak configurations for all processes will be reset"),
                                               preferredStyle: .alert)
                 alert.addAction(LHAlertAction(title: String(localizationKey: "Yes"), style: .destructive) { _ in
@@ -802,15 +802,9 @@ extension RootTableViewController {
         present(alert, animated: true)
     }
 
-    /// 一次 update + synchronize 完成切换（原子写）。覆盖已存的另一套配置前先备份整个文件。
+    /// 一次 update + synchronize 完成切换（原子写）。切换不再自动备份，留底仅由手动「备份配置」完成。
     fileprivate func performModeSwitch(to target: LHConfigMode, seed: LHSwitchSeed) {
         let defaults = LHUserDefaults.standard
-        if case .keep = seed {} else {
-            // 新生成的白名单会覆盖已存的另一套：在锁内按最新文件判断，确实要覆盖非空的另一套时先备份。
-            defaults.backUpBeforeSaving(when: { root in
-                LHConfigMode.current(in: root) != target && !(root[LHConfigMode.stashKey] as? [String: Any] ?? [:]).isEmpty
-            })
-        }
         modeSwitchInFlight = true
         updateModeItem()
         // 在锁内对最新文件判断：文件已经是目标模式（另一处刚切过）时什么也不改，也不提示「已切换」。
@@ -890,12 +884,11 @@ extension RootTableViewController {
         case .invalidPlist: reason = "The preference file is not a valid property list dictionary. libhooker ignores it and loads every tweak into every process."
         }
         let alert = LHAlertController(title: String(localizationKey: "Fix Preference File"),
-                                      message: String(localizationKey: reason) + "\n\n" + String(localizationKey: "A backup is made first."),
+                                      message: String(localizationKey: reason),
                                       preferredStyle: .alert)
         let replace: (([String: Any]?) -> Void) = { [weak self] tree in
             guard let self = self else { return }
             let defaults = LHUserDefaults.standard
-            defaults.backUpBeforeSaving()   // 在锁内备份刚读到的文件；备份失败就什么也不改
             defaults.replaceWholeFile(with: tree)
             if !defaults.synchronize() { self.showPreferenceError() }
             Haptics.warning()
@@ -915,7 +908,7 @@ extension RootTableViewController {
         let backups = LHConfigMigration.backups(of: url)
         guard !backups.isEmpty else {
             let alert = LHAlertController(title: String(localizationKey: "Restore Backup"),
-                                          message: String(localizationKey: "No backups yet. A backup is made automatically before a mode switch replaces a saved configuration."),
+                                          message: String(localizationKey: "No backups yet. Create one manually from the backup option."),
                                           preferredStyle: .alert)
             alert.addAction(LHAlertAction(title: String(localizationKey: "Ok"), style: .default))
             present(alert, animated: true)
@@ -956,19 +949,7 @@ extension RootTableViewController {
                     self.showSettingsError(String(localizationKey: "The backup could not be read, so nothing was changed."), error)
                     return
                 }
-                // 在锁内先备份当前状态（恢复选错了还能再恢复回来；备份失败就不恢复）；
-                // 只有恢复成功后才清理旧备份，且永远保留刚选中的这一份。
-                // 去重：当前配置与任一已有备份内容一致时，只是在备份之间来回切换，不重复留底。
-                let restoreTarget = backup
-                defaults.backUpBeforeSaving(protecting: restoreTarget) { root in
-                    for existing in LHConfigMigration.backups(of: url) {
-                        if let saved = try? LHConfigMigration.readBackup(existing),
-                           LHStrict.plistEqual(root, saved) {
-                            return false
-                        }
-                    }
-                    return true
-                }
+                // 恢复不再自动留底；备份仅由手动「备份配置」生成。
                 defaults.replaceWholeFile(with: tree)
                 if !defaults.synchronize() { self.showPreferenceError() }
                 Haptics.warning()

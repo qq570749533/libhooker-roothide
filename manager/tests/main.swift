@@ -137,11 +137,8 @@ do {
         try expect(!store.synchronize(), "ordinary edit refused")
         try expect(store.lastError != nil && store.bool(forKey: "tweaksEnabled"), "failed edit reverted")
         try expect(try Data(contentsOf: url) == broken, "bad file not replaced")
-        store.backUpBeforeSaving()
         store.replaceWholeFile(with: [:])
         try expect(store.synchronize() && store.problem == nil && (try readPlist(url)).isEmpty, "reset replaces it")
-        let backups = LHConfigMigration.backups(of: url)
-        try expect(backups.count == 1 && (try Data(contentsOf: backups[0])) == broken, "the broken bytes were backed up first")
     }
 
     try test("non-dictionary-plist-is-ignored-like-the-engine") { directory in
@@ -774,33 +771,6 @@ do {
         for _ in 0..<4 { try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_700_000_000)) }
         try expect(LHConfigMigration.backups(of: url).count == 4, "only stamped backups are listed and pruned")
         try expect(fm.fileExists(atPath: url.path + ".bak-whatever-123456"), "unrelated files are never pruned")
-    }
-
-    try test("backup-is-taken-under-the-lock-from-the-latest-file") { directory in
-        let url = directory.appendingPathComponent("org.coolstar.libhooker.plist")
-        try writePlist(["generation": 0], to: url)
-        for index in 0..<3 { try LHConfigMigration.backup(url, now: Date(timeIntervalSince1970: 1_600_000_000 + Double(index))) }
-        let store = LHUserDefaults(url: url)
-        try writePlist(["generation": 1, "tweakconfigs": ["bundles": ["a.app": ["enableTweaks": false]]]], to: url)   // the other app
-        store.backUpBeforeSaving()
-        store.update(LHConfigMigration.resettingActive())
-        try expect(store.synchronize(), "reset")
-        let backups = LHConfigMigration.backups(of: url)
-        try expect(backups.count == 4 && (try LHConfigMigration.readBackup(backups[0]))["generation"] as? Int == 1,
-                   "the backup holds the edit made after this store read the file, pruned after the save")
-        try expect((try readPlist(url))["tweakconfigs"] == nil, "reset")
-        // A condition decided against the latest file can skip the backup.
-        store.backUpBeforeSaving(when: { _ in false })
-        store.set(false, forKey: "tweaksEnabled")
-        try expect(store.synchronize() && LHConfigMigration.backups(of: url) == backups, "no backup when not needed")
-        // A failed backup aborts the save.
-        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
-        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
-        if geteuid() != 0 {
-            store.backUpBeforeSaving()
-            store.set(true, forKey: "tweaksEnabled")
-            try expect(!store.synchronize() && LHStrict.bool((try readPlist(url))["tweaksEnabled"]) == false, "nothing written without a backup")
-        }
     }
 
     try test("unchanged-saves-do-not-rewrite-the-file") { directory in

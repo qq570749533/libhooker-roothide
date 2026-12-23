@@ -150,7 +150,7 @@
 "Empty Allowlist (Recommended Only)" = "空白名单（只加推荐项）";
 "Generate from Current Configuration" = "从当前配置生成";
 "In allowlist mode, processes that are not listed never load tweaks. The default configuration cannot be changed." = "白名单模式下，没有列出的进程一律不注入，通用配置不可修改。";
-"No backups yet. A backup is made automatically before a mode switch replaces a saved configuration." = "还没有备份。切换模式会覆盖已存的另一套配置时，会先自动备份。";
+"No backups yet. Create one manually from the backup option." = "还没有备份，可通过备份选项手动创建。";
 "Not Allowed" = "未允许";
 "Only allowed processes will load tweaks. The current configuration is kept and restored when you switch back." = "只有允许的进程会加载插件。当前配置会保留，切回时恢复。";
 "Only the %d processes you allowed load tweaks" = "只注入你允许的 %d 个进程";
@@ -210,11 +210,10 @@
 "Batch" = "批量";
 "Fix Preference File" = "修复配置文件";
 "libhooker ignores the preference file (a symbolic link, not a regular file, larger than 4 MB, or not a valid property list) and loads every tweak into every process. The settings below show what it does now. Tap “Fix Preference File” under More." = "libhooker 不会使用这个配置文件（它是符号链接、不是普通文件、超过 4 MB，或不是有效的 plist），因此所有进程都会加载全部插件。下面显示的就是现在实际生效的情况。请在「更多」里点「修复配置文件」。";
-"The allowlist will be reset to SpringBoard, Settings and Web Content. A backup is made first; the saved denylist configuration is not changed." = "白名单将重置为只允许 SpringBoard、设置和网页内容。已保存的黑名单配置不受影响。";
+"The allowlist will be reset to SpringBoard, Settings and Web Content. The saved denylist configuration is not changed." = "白名单将重置为只允许 SpringBoard、设置和网页内容。已保存的黑名单配置不受影响。";
 "The preference file is a symbolic link. libhooker does not follow it and loads every tweak into every process." = "配置文件是一个符号链接。libhooker 不会跟随它，因此所有进程都会加载全部插件。";
 "The preference file is not a regular file. libhooker ignores it and loads every tweak into every process." = "配置文件不是普通文件。libhooker 会忽略它，因此所有进程都会加载全部插件。";
 "The preference file is larger than 4 MB. libhooker ignores it and loads every tweak into every process." = "配置文件超过 4 MB。libhooker 会忽略它，因此所有进程都会加载全部插件。";
-"A backup is made first." = "修复前会先备份。";
 "Replace with a Regular Copy" = "换成普通文件（保留内容）";
 "App extensions run as separate processes. In allowlist mode an extension without its own record loads no tweaks; it does not use the host app's configuration unless it follows the host." = "App 扩展是独立进程。白名单模式下，没有自己记录的扩展不加载插件；除非设置为跟随宿主，否则不会使用宿主 App 的配置。";
 "Remove All from Allowlist" = "全部移出白名单";
