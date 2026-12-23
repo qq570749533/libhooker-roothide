@@ -38,6 +38,7 @@ jobs:
       THEOS_PACKAGE_SCHEME: roothide
       FINALPACKAGE: '1'
       HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
 
     steps:
       - name: Checkout
@@ -71,9 +72,11 @@ jobs:
       - name: Install packaging tools
         run: |
           set -euo pipefail
-          for formula in dpkg ldid make; do
+          # make 用系统自带 /usr/bin/make；只补 ldid、dpkg，避免 brew 拉额外依赖链卡住。
+          for formula in ldid dpkg; do
             brew list --versions "$formula" >/dev/null 2>&1 || brew install "$formula"
           done
+          command -v ldid dpkg make
 
       - name: Install roothide Theos
         run: |
@@ -105,7 +108,7 @@ jobs:
       - name: Build package
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/make/libexec/gnubin:$THEOS/bin:$PATH"
+          export PATH="$THEOS/bin:$PATH"
           rm -rf packages
           make clean
           make package 2>&1 | tee build.log
@@ -114,7 +117,7 @@ jobs:
       - name: Verify package
         run: |
           set -euo pipefail
-          export PATH="/opt/homebrew/opt/make/libexec/gnubin:$THEOS/bin:$PATH"
+          export PATH="$THEOS/bin:$PATH"
           for deb in packages/*.deb; do
             python3 scripts/verify-package.py "$deb"
           done
