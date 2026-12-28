@@ -44,30 +44,12 @@
 #endif
 #define MAX_CONFIGURATION_BYTES (4 * 1024 * 1024)
 
-// 配置读取结果三态，区分「从未配置」与「配置损坏」：
-// - LHConfigMissing：文件不存在（ENOENT）。从未打开过 Configurator 的新装用户
-//   就是这个状态，必须保留默认行为（按 Filter 全部注入），否则装完即全灭。
-//   配置被删与从未配置在文件系统上不可区分，删除等同重置为默认——这是有意保留
-//   的语义；真正要防的是「白名单已配置但文件损坏后静默全注入」。
-// - LHConfigCorrupt：文件存在但不可读/是符号链接/超限/解析失败/顶层非 dict。
-//   此时 fail-closed：不注入任何插件并记录错误，避免白名单形同虚设。
-//   恢复方式：修复或删除该文件（删除回到默认），或用 Configurator 重新保存。
-// - LHConfigLoaded：正常解析出 dict。
-typedef enum {
-    LHConfigMissing,
-    LHConfigCorrupt,
-    LHConfigLoaded,
-} LHConfigState;
-
-static CFDictionaryRef read_configuration(LHConfigState *stateOut) {
+// 缺失或损坏的配置保留已有行为；读取一次快照，后续插件不会改写当前筛选结果。
+static CFDictionaryRef read_configuration(void) {
     const char *path = CONFIGURATION_PATH;
-    *stateOut = LHConfigCorrupt;
     if (!path || !*path) return NULL;
     int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-    if (fd < 0) {
-        if (errno == ENOENT) *stateOut = LHConfigMissing;
-        return NULL;
-    }
+    if (fd < 0) return NULL;
     struct stat info;
     if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size <= 0 ||
         info.st_size > MAX_CONFIGURATION_BYTES) {
@@ -93,7 +75,6 @@ static CFDictionaryRef read_configuration(LHConfigState *stateOut) {
     CFRelease(data);
     if (!preferences) return NULL;
     if (CFGetTypeID(preferences) != CFDictionaryGetTypeID()) { CFRelease(preferences); return NULL; }
-    *stateOut = LHConfigLoaded;
     return (CFDictionaryRef)preferences;
 }
 
@@ -284,15 +265,7 @@ static int alphasort2(const struct dirent **a, const struct dirent **b) {
 
 // 先确定全部过滤结果，再加载管理器和插件，防止前一个插件改变后续筛选。
 static void tweaks_iterate(const ProcessContext *context) {
-    LHConfigState configState;
-    CFDictionaryRef configuration = read_configuration(&configState);
-    if (configState == LHConfigCorrupt) {
-        // fail-closed：配置存在但损坏时不注入任何插件（含管理器），并记录原因。
-        // 旧行为是回退全部注入，白名单/黑名单在文件损坏时静默失效。
-        os_log_error(OS_LOG_DEFAULT,
-            "libhooker loader: configuration file exists but is unreadable or corrupt; skipping plugin injection (fix or delete it to recover)");
-        return;
-    }
+    CFDictionaryRef configuration = read_configuration();
     LHConfigPolicy policy = LHConfigPolicyCreate(configuration, context->bundleIdentifier, context->logicalPath);
     if (configuration) CFRelease(configuration);
     if (!LHConfigPolicyAllowsProcess(&policy)) {
