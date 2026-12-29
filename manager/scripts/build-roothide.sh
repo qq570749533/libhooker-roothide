@@ -30,7 +30,7 @@ resolve_sdk() {
 }
 sdk="$(resolve_sdk)"
 
-for tool in xcodebuild xcrun ldid dpkg-deb md5sum; do
+for tool in xcodebuild xcrun codesign python3; do
 	command -v "$tool" >/dev/null || { printf 'Required build tool missing: %s\n' "$tool" >&2; exit 1; }
 done
 [[ -d "$sdk" ]] || { printf 'SDK not found: %s (set LHC_SDK)\n' "$sdk" >&2; exit 1; }
@@ -79,14 +79,23 @@ chmod 0755 "$staged_app/$executable"
 
 # 去掉调试/全局符号，保留 Swift 反射与 ObjC 运行时所需 section；strip 后再重签。
 xcrun strip -x "$staged_app/$executable"
-ldid -S"$root/Entitlements-roothide.plist" "$staged_app/$executable"
+codesign -f -s - --entitlements "$root/Entitlements-roothide.plist" "$staged_app/$executable"
 
 # 运行时文档只保留版权 LICENSE；README 是开发说明，不进 deb。
 cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"
 
 # 生成 DEBIAN/md5sums（dpkg 完整性校验用；不含 DEBIAN 自身）。
-( cd "$stage" && find . -type f ! -path "./DEBIAN/*" -print0 \
-	| sort -z | xargs -0 md5sum | sed 's#  \./#  #' > DEBIAN/md5sums )
+( cd "$stage" && python3 - <<'PY_MD5'
+import hashlib
+from pathlib import Path
+lines = []
+for path in sorted(p for p in Path('.').rglob('*')
+                   if p.is_file() and not p.is_symlink()
+                   and p.parts[0] != 'DEBIAN'):
+    lines.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  {path.as_posix()}")
+Path('DEBIAN/md5sums').write_text('\n'.join(lines) + '\n')
+PY_MD5
+)
 chmod 0644 "$stage/DEBIAN/md5sums"
 
 cat > "$stage/DEBIAN/control" <<CONTROL
@@ -105,5 +114,5 @@ chmod 0644 "$stage/DEBIAN/control"
 xcrun lipo -archs "$staged_app/$executable"
 xcrun otool -L "$staged_app/$executable"
 deb="$output/${package}_${version}_${deb_arch}.deb"
-dpkg-deb --root-owner-group -Zxz --build "$stage" "$deb"
+sh "$root/../scripts/pack-deb.sh" "$stage" "$deb"
 printf 'Built %s\n' "$deb"

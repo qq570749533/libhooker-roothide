@@ -9,6 +9,6 @@ for architecture in arm64 arm64e; do
     xcrun --sdk iphoneos clang -arch "$architecture" "-miphoneos-version-min=$LH_IOS_MIN" \
         -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Ilibhooker/include \
         -O2 -g tests/device-roothide-compat.c -o "$output"
-    ldid -Stests/device-rollback.entitlements.plist "$output"
+    codesign -f -s - --entitlements tests/device-rollback.entitlements.plist "$output"
     printf '已生成：%s\n' "$output"
 done

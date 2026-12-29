@@ -37,11 +37,11 @@ class IOS15Packaging(unittest.TestCase):
                                   ("15.1.1", True), ("16.0", True),
                                   ("17.0", True), ("18.0", False)):
             with self.subTest(version=version):
-                lower = subprocess.run(["dpkg", "--compare-versions", version,
-                                        "ge", config["LH_IOS_MIN"]]).returncode
-                upper = subprocess.run(["dpkg", "--compare-versions", version,
-                                        "lt", "18.0"]).returncode
-                self.assertEqual(lower == 0 and upper == 0, accepted)
+                def parse(value):
+                    return tuple(int(part) for part in value.split("."))
+                self.assertEqual(
+                    parse(version) >= parse(config["LH_IOS_MIN"])
+                    and parse(version) < parse("18.0"), accepted)
 
     def test_preserve_modern_backend_and_dual_architecture(self):
         makefile = (ROOT / "roothide.mk").read_text()

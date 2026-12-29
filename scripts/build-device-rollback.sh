@@ -8,7 +8,7 @@ sdk_path="$THEOS/sdks/iPhoneOS${LH_IOS_SDK}.sdk"
 test -d "$sdk_path" || { printf 'SDK 不存在：%s\n' "$sdk_path" >&2; exit 1; }
 compiler=$(xcrun --find clang)
 compiler_cxx=$(xcrun --find clang++)
-signer=$(command -v ldid)
+signer=$(command -v codesign)
 output_root="$PWD/worker/device-rollback"
 mkdir -p "$output_root"
 sources=()
@@ -40,6 +40,6 @@ for architecture in arm64 arm64e; do
     executable="$output_root/DeviceRollback-$architecture"
     "$compiler_cxx" -arch "$architecture" -isysroot "$sdk_path" "-miphoneos-version-min=$LH_IOS_MIN" \
         "${objects[@]}" -lobjc -Wl,-headerpad,0x4000 -o "$executable"
-    "$signer" -Stests/device-rollback.entitlements.plist "$executable"
+    "$signer" -f -s - --entitlements tests/device-rollback.entitlements.plist "$executable"
     printf '已生成：%s\n' "$executable"
 done

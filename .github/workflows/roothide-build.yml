@@ -37,8 +37,6 @@ jobs:
       THEOS: ${{ github.workspace }}/theos
       THEOS_PACKAGE_SCHEME: roothide
       FINALPACKAGE: '1'
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
 
     steps:
       - name: Checkout
@@ -69,11 +67,12 @@ jobs:
           set -euo pipefail
           bash manager/tests/run.sh 2>&1 | tee manager-tests.log
 
-      - name: Install packaging tools
+      # 免 brew：系统 make 构建、codesign 代 ldid、scripts/pack-deb.sh 代
+      # dpkg-deb（Intel 上 brew 装 ldid/dpkg 要编译依赖链，实测 >10 分钟）。
+      - name: Check packaging tools
         run: |
           set -euo pipefail
-          brew install ldid dpkg xz
-          command -v ldid dpkg xz make
+          command -v make codesign python3 tar
 
       - name: Install roothide Theos
         run: |
@@ -108,7 +107,12 @@ jobs:
           export PATH="$THEOS/bin:$PATH"
           rm -rf packages
           make clean
-          make package 2>&1 | tee build.log
+          make stage TARGET_CODESIGN=codesign "TARGET_CODESIGN_FLAGS=-f -s -" 2>&1 | tee build.log
+          version=$(sed -n 's/^Version: //p' control | tr -d '[:space:]')
+          mkdir -p packages
+          sh scripts/pack-deb.sh .theos/_ \
+            "packages/org.coolstar.libhooker_${version}_iphoneos-arm64e.deb" \
+            control layout/DEBIAN
           ls -l packages/
 
       - name: Verify package

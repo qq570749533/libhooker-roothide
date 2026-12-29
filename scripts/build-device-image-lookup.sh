@@ -10,5 +10,5 @@ mkdir -p worker
 xcrun clang -Wall -Wextra -Werror -arch arm64 -arch arm64e \
     -isysroot "$sdk" "-miphoneos-version-min=$LH_IOS_MIN" \
     tests/device-image-lookup.c -o worker/lh-image-probe
-ldid -S worker/lh-image-probe
+codesign -f -s - worker/lh-image-probe
 xcrun lipo -archs worker/lh-image-probe

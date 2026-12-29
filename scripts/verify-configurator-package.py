@@ -1,23 +1,19 @@
 #!/usr/bin/env python3
 """Verify the optional GUI package, independently from the engine package."""
 from pathlib import Path
-import io
-import os
 import plistlib
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _deb import extract_tar, read_deb
 
 if len(sys.argv)!=2:
     raise SystemExit('Usage: verify-configurator-package.py package.deb')
 package=Path(sys.argv[1]).resolve()
-dpkg=shutil.which('dpkg-deb')
-assert dpkg, 'dpkg-deb missing'
-metadata=subprocess.check_output([dpkg,'-f',str(package)],text=True)
-fields=dict(line.split(': ',1) for line in metadata.splitlines() if ': ' in line and not line.startswith(' '))
+fields,control_tar,data_tar=read_deb(package)
 assert fields['Package']=='org.coolstar.libhooker-configurator'
 assert fields['Architecture']=='iphoneos-arm64e'
 assert 'org.coolstar.libhooker (>= 1.6.9-37)' in fields['Depends']
@@ -26,9 +22,8 @@ assert 'firmware (>= 15.0)' in fields['Depends']
 assert 'firmware (<< 18.0)' in fields['Depends']
 assert not fields.get('Conflicts') and not fields.get('Replaces') and not fields.get('Provides')
 
-payload=subprocess.check_output([dpkg,'--fsys-tarfile',str(package)])
-with tarfile.open(fileobj=io.BytesIO(payload),mode='r:') as archive:
-    for member in archive:
+if True:
+    for member in data_tar.getmembers():
         name=Path(member.name).as_posix().removeprefix('./')
         assert not name.startswith('/') and '..' not in Path(name).parts, name
         assert not member.mode & 0o6000, ('privileged mode',name)
@@ -39,8 +34,8 @@ with tarfile.open(fileobj=io.BytesIO(payload),mode='r:') as archive:
 Path('worker').mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix='verify-configurator-',dir='worker') as temp:
     root=Path(temp).resolve()
-    subprocess.run([dpkg,'-x',str(package),str(root)],check=True)
-    subprocess.run([dpkg,'-e',str(package),str(root/'DEBIAN')],check=True)
+    extract_tar(data_tar,root)
+    extract_tar(control_tar,root/'DEBIAN')
     app=root/'Applications/libhooker.app'
     assert app.is_dir()
     with (app/'Info.plist').open('rb') as file:
@@ -59,7 +54,8 @@ with tempfile.TemporaryDirectory(prefix='verify-configurator-',dir='worker') as 
     assert '@loader_path/.jbroot/usr/lib/libroothide.dylib' in dependencies
     assert 'libdoimty.dylib' not in dependencies and 'libellekit.dylib' not in dependencies
     assert not (app/'giveMeRoot').exists()
-    entitlements=subprocess.check_output(['ldid','-e',str(binary)])
+    entitlements=subprocess.check_output(['codesign','-d','--entitlements','-','--xml',str(binary)],
+                                         stderr=subprocess.DEVNULL)
     entitlement_data=plistlib.loads(entitlements)
     assert entitlement_data.get('com.apple.private.security.no-container') is True
     assert not entitlement_data.get('com.apple.private.reboot')

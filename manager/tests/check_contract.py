@@ -140,7 +140,7 @@ for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "deb_arch=iph
                  "roothide, org.coolstar.libhooker (>= 1.6.9-37)", "-lroothide",
                  "LHC_ROOTHIDE", "IsTweakManager", "--root-owner-group",
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"',
-                 'ldid -S"$root/Entitlements-roothide.plist"',
+                 'codesign -f -s - --entitlements "$root/Entitlements-roothide.plist"',
                  "xcrun strip -x", "DEBIAN/md5sums"]:
     assert contract in build, f"Missing build contract: {contract}"
 assert "chmod 4755" not in build and "curl " not in build and "scp " not in build

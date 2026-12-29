@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """检查最终 deb 的元数据、链接布局、架构及公开兼容接口。"""
 from pathlib import Path
-import io
 import os
 import re
-import shutil
 import subprocess
 import sys
-import tarfile
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from _deb import extract_tar, read_deb
 
 if len(sys.argv) not in (2, 3):
     raise SystemExit(f"Usage: {sys.argv[0]} package.deb [libdoimty|libhooker]")
@@ -17,11 +17,7 @@ if engine_name not in ("libdoimty", "libhooker"):
     raise SystemExit("Engine must be libdoimty or libhooker")
 alias_name = "libhooker" if engine_name == "libdoimty" else "libdoimty"
 package = Path(sys.argv[1]).resolve()
-dpkg = shutil.which("dpkg-deb")
-if not dpkg:
-    raise SystemExit("dpkg-deb is required")
-metadata = subprocess.check_output([dpkg, "-f", str(package)], text=True)
-fields = dict(line.split(": ", 1) for line in metadata.splitlines() if ": " in line and not line.startswith(" "))
+fields, control_tar, data_tar = read_deb(package)
 build_config = dict(line.split("=", 1) for line in Path("build-config.mk").read_text().splitlines()
                     if line and not line.startswith("#"))
 minimum_ios = build_config["LH_IOS_MIN"]
@@ -35,8 +31,8 @@ assert f"firmware (>= {minimum_ios})" in fields["Depends"]
 Path("worker").mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as directory:
     root = Path(directory).resolve()
-    subprocess.run([dpkg, "-x", str(package), str(root)], check=True)
-    subprocess.run([dpkg, "-e", str(package), str(root / "DEBIAN")], check=True)
+    extract_tar(data_tar, root)
+    extract_tar(control_tar, root / "DEBIAN")
     (root / ".jbroot").symlink_to(".")  # 模拟 bootstrap 中已存在的根链接。
     for path in root.rglob("*"):
         if path.is_symlink():
@@ -92,9 +88,8 @@ with tempfile.TemporaryDirectory(prefix="verify-package-", dir="worker") as dire
     document_files = {"usr/share/doc/libhooker/" + name
                       for name in ("LICENSE", "ELLEKIT-LICENSE")}
     # 按归档本身校验，避免 Finder 在临时解包目录生成 .DS_Store 导致误报。
-    payload = subprocess.check_output([dpkg, "--fsys-tarfile", str(package)])
-    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
-        payload_files = {Path(member.name).as_posix() for member in archive.getmembers()
-                         if member.isfile() or member.islnk()}
+    payload_files = {Path(member.name).as_posix().removeprefix("./")
+                     for member in data_tar.getmembers()
+                     if member.isfile() or member.islnk()}
     assert payload_files == runtime_files | document_files, payload_files
 print(f"PASS package metadata, runtime-only payload, {engine_name} identity, injector does not preload the engine, aliases, architectures and exports")
