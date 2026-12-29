@@ -138,7 +138,8 @@ build = read(ROOT / "scripts/build-roothide.sh")
 for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "deb_arch=iphoneos-arm64e",
                  "Architecture: $deb_arch",
                  "roothide, org.coolstar.libhooker (>= 1.6.9-37)", "-lroothide",
-                 "LHC_ROOTHIDE", "IsTweakManager", "--root-owner-group",
+                 "LHC_ROOTHIDE", "IsTweakManager",
+                 'sh "$root/../scripts/pack-deb.sh" "$stage" "$deb"',
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"',
                  'codesign -f -s - --entitlements "$root/Entitlements-roothide.plist"',
                  "xcrun strip -x", "DEBIAN/md5sums"]:
