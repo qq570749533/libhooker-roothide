@@ -96,11 +96,15 @@ int main(void) {
     ProcessContext context={.executableName=CFSTR("PolicyFixture"),
         .bundleIdentifier=CFSTR("com.example.policyfixture"),.logicalPath=CFSTR("/usr/libexec/PolicyFixture")};
 
-    // No preferences and malformed files preserve the old metadata filter.
+    // No preferences file (never configured) preserves the old metadata filter,
+    // but a present-but-corrupt file fails closed: no plugins at all.
     all_plugins(&context);
     write_text(preferencePath,"broken plist");
-    all_plugins(&context);
+    no_plugins(&context);
     write_text(preferencePath,"<plist version=\"1.0\"><array/></plist>");
+    no_plugins(&context);
+    // Deleting the corrupt file returns to never-configured defaults.
+    REQUIRE(unlink(preferencePath)==0);
     all_plugins(&context);
 
     // A global or per-process disable prevents ALL loads, including managers.
@@ -164,16 +168,16 @@ int main(void) {
     inject_process_tweaks(&ui,"/Applications/Fixture.app/Fixture",NULL,NULL,false);
     REQUIRE(loadCount==0);
 
-    // Reject configuration symlinks and oversized files; do not follow them.
+    // Configuration symlinks and oversized files are corrupt: fail closed, never follow.
     char other[PATH_MAX];REQUIRE(snprintf(other,sizeof(other),"%s/other.plist",root)<sizeof(other));
     REQUIRE(rename(preferencePath,other)==0);
     write_text(other,"<plist version=\"1.0\"><dict><key>tweaksEnabled</key><false/></dict></plist>");
     REQUIRE(symlink(other,preferencePath)==0);
-    all_plugins(&context);
+    no_plugins(&context);
     REQUIRE(unlink(preferencePath)==0);
     int fd=open(preferencePath,O_CREAT|O_WRONLY,0600);REQUIRE(fd>=0);
     REQUIRE(ftruncate(fd,MAX_CONFIGURATION_BYTES+1)==0);REQUIRE(close(fd)==0);
-    all_plugins(&context);
+    no_plugins(&context);
     REQUIRE(unlink(preferencePath)==0);REQUIRE(unlink(other)==0);
 
     for(unsigned i=0;i<4;i++)for(unsigned j=0;j<2;j++){
