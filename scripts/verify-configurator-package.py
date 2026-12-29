@@ -16,7 +16,7 @@ package=Path(sys.argv[1]).resolve()
 fields,control_tar,data_tar=read_deb(package)
 assert fields['Package']=='org.coolstar.libhooker-configurator'
 assert fields['Architecture']=='iphoneos-arm64e'
-assert 'org.coolstar.libhooker (>= 1.6.9-37)' in fields['Depends']
+assert 'org.coolstar.libhooker (>= 1.6.9-38)' in fields['Depends']
 assert 'roothide' in fields['Depends'].split(', ')
 assert 'firmware (>= 15.0)' in fields['Depends']
 assert 'firmware (<< 18.0)' in fields['Depends']

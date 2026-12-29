@@ -137,7 +137,7 @@ assert "code = posix_spawnattr_set_persona_np(" in bridge and "if (!code) code =
 build = read(ROOT / "scripts/build-roothide.sh")
 for contract in ["IPHONEOS_DEPLOYMENT_TARGET=15.0", "ARCHS=arm64", "deb_arch=iphoneos-arm64e",
                  "Architecture: $deb_arch",
-                 "roothide, org.coolstar.libhooker (>= 1.6.9-37)", "-lroothide",
+                 "roothide, org.coolstar.libhooker (>= 1.6.9-38)", "-lroothide",
                  "LHC_ROOTHIDE", "IsTweakManager",
                  'sh "$root/../scripts/pack-deb.sh" "$stage" "$deb"',
                  'cp "$root/LICENSE" "$stage/usr/share/doc/$package/copyright"',

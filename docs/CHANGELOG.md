@@ -2,6 +2,8 @@
 
 各版本的改动说明，新版本在前。完整安装包见 [Releases](https://github.com/doimty/libhooker-roothide/releases)。
 
+`1.6.9-38` 安全模式标记改 O_NOFOLLOW+普通文件校验：标记路径被预置为符号链接时不再跟随截断目标文件（崩溃信号处理器中以 SpringBoard 权限运行）；注入端管理器与插件双上限都满后早停，不再逐个解析剩余 Filter plist。
+
 `1.6.9-37` 配置文件存在但损坏、超限或为符号链接时注入端改 fail-closed：不注入任何插件并记录错误，白名单不再因文件损坏静默失效；文件不存在（从未配置或已删除）仍按默认全部注入，删除等同重置。CI 改 macos-15-intel。
 
 `1.6.9-36` 注入端支持 App 扩展跟随宿主（`inheritBundle`，只跳一次）和白名单模式（`configurationMode` = 1 时没有记录的进程一律不注入），配合 Configurator 1.6.0；格式约定见 [配置格式](docs/configuration-modes.md)。

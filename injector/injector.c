@@ -311,6 +311,13 @@ static void tweaks_iterate(const ProcessContext *context) {
     SelectedTweak *selected = capacity ? calloc(capacity, sizeof(*selected)) : NULL;
     int selectedCount = 0, managerCount = 0, tweakCount = 0;
     for (int n = count; n-- > 0;) {
+        // 管理器与插件双上限都满后，后面的条目无论匹配与否都不会被选中，
+        // 不再逐个读+解析 Filter plist；释放剩余目录项后早停。
+        // 只满一个上限时不能停：条目是管理器还是插件要解析后才知道。
+        if (managerCount >= MAX_TWEAKMANAGERS && tweakCount >= MAX_TWEAKS) {
+            for (int rest = n; rest >= 0; rest--) free(files[rest]);
+            break;
+        }
         if (selected) {
             char *path = append_path(directory, files[n]->d_name);
             if (path) {

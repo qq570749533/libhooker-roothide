@@ -2,7 +2,7 @@
 
 面向 iOS 15–17 RootHide 越狱（Dopamine RootHide）的 libhooker：Hook 引擎、插件加载器、安全模式，以及可选的插件管理器 libhooker Configurator。基于 CoolStar 的 libhooker 和 w2599 的 roothide 移植，由 Doimty 继续维护。
 
-当前版本：**libhooker 1.6.9-37**，**Configurator 1.6.0**。
+当前版本：**libhooker 1.6.9-38**，**Configurator 1.6.0**。
 
 ## 安装
 
@@ -74,7 +74,7 @@ make -C manager -f build-roothide.mk package   # 构建 Configurator，产物在
 python3 tests/test-ios15-packaging.py
 bash scripts/test-host.sh
 make package
-python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-37_iphoneos-arm64e.deb
+python3 scripts/verify-package.py packages/org.coolstar.libhooker_1.6.9-38_iphoneos-arm64e.deb
 bash scripts/build-device-rollback.sh
 bash scripts/build-device-compat.sh
 bash scripts/build-device-image-lookup.sh

@@ -107,7 +107,7 @@ Priority: optional
 Section: Tweaks
 Maintainer: Doimty
 Author: CoolStar (libhooker Configurator), Doimty (roothide port)
-Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-37)
+Depends: firmware (>= 15.0), firmware (<< 18.0), roothide, org.coolstar.libhooker (>= 1.6.9-38)
 Description: libhooker 在 RootHide Procursus 下的可选进程与插件配置工具。本产品包含 CoolStar 开发的软件，仅限 Procursus 引导环境授权使用。
 CONTROL
 chmod 0644 "$stage/DEBIAN/control"

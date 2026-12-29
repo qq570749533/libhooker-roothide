@@ -5,6 +5,7 @@
 #include <limits.h>
 #include <signal.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static char markerPath[PATH_MAX];
@@ -13,10 +14,25 @@ static bool crashGuardReady;
 static bool safeModeRequested;
 static int safeModePersistenceError;
 
-// 仅使用异步信号安全的文件操作记录故障。
+// 仅使用异步信号安全的文件操作记录故障（open/fstat/close 均在 POSIX 名单内）。
+// O_NOFOLLOW：标记路径若被预置为符号链接，不跟随去截断目标文件（本函数在
+// SpringBoard 崩溃信号处理器中以其权限运行）；O_NONBLOCK 避免路径是 FIFO
+// 时 open 阻塞在信号处理器里。打开后再 fstat 确认是普通文件才算标记成功。
 bool LHMarkSafeMode(const char *path) {
-    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0644);
     if (fd < 0) return false;
+    struct stat info;
+    if (fstat(fd, &info) != 0) {
+        int savedError = errno;
+        close(fd);
+        errno = savedError;
+        return false;
+    }
+    if (!S_ISREG(info.st_mode)) {
+        close(fd);
+        errno = EINVAL;
+        return false;
+    }
     return close(fd) == 0;
 }
 
