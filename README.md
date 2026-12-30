@@ -1,4 +1,16 @@
-# libhooker for RootHide
+# libhooker
+
+libhooker RootHide 版：iOS 15+ Hook 引擎、插件加载器与安全模式（thin arm64e）
+
+## 基本信息
+
+- 包名：`org.coolstar.libhooker`
+- 当前版本：`1.6.9-38`
+- 架构：`iphoneos-arm64e`
+- 依赖：`firmware (>= 15.0), firmware (<< 18.0), roothide`
+- 构建：GitHub Actions，Intel 免 brew（macos-15-intel）
+
+## 详细说明
 
 面向 iOS 15–17 RootHide 越狱（Dopamine RootHide）的 libhooker：Hook 引擎、插件加载器、安全模式，以及可选的插件管理器 libhooker Configurator。基于 CoolStar 的 libhooker 和 w2599 的 roothide 移植，由 Doimty 继续维护。
 
